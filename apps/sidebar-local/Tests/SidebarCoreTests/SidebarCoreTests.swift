@@ -439,3 +439,54 @@ private func makeTempDir() throws -> URL {
     #expect(portrait.height == 140)
     #expect(portrait.width >= 90 && portrait.width < portrait.height)
 }
+
+@Test func batterySmartBatteryTelemetryAndAlDenteStateParsing() {
+    let props: [String: Any] = [
+        "CycleCount": 142,
+        "DesignCapacity": 5000,
+        "AppleRawMaxCapacity": 4650,
+        "MaxCapacity": 4700,
+        "Temperature": 3045,
+        "Voltage": 12400,
+        "InstantAmperage": 2000,
+        "AdapterDetails": [
+            "Watts": 67,
+            "Name": "Apple 67W USB-C"
+        ]
+    ]
+    let t = BatteryService.parseSmartBatteryProperties(props)
+    #expect(t.cycleCount == 142)
+    #expect(t.hardwareHealthPercent == 93)
+    #expect(t.healthPercent == 94)
+    #expect(t.temperatureCelsius != nil && abs(t.temperatureCelsius! - 31.35) < 0.2)
+    #expect(t.adapterWatts == 67)
+    #expect(t.adapterName == "Apple 67W USB-C")
+    #expect(t.batteryWatts != nil && abs(t.batteryWatts! - 24.8) < 0.1)
+
+    let defaultsDict: [String: Any] = [
+        "chargeVal": 80,
+        "allowChargeLimitsBelow80": 0,
+        "sailingMode": 1,
+        "sailingLevel": 5,
+        "heatProtectMode": 1,
+        "maxTemperature": 33.5,
+        "automaticDischarge": 1
+    ]
+    let al = AlDenteState.from(defaultsDict: defaultsDict, isInstalled: true, isRunning: true)
+    #expect(al.chargeLimit == 80)
+    #expect(al.sailingModeEnabled == true)
+    #expect(al.sailingLevel == 5)
+    #expect(al.heatProtectionEnabled == true)
+    #expect(abs(al.maxTemperatureCelsius - 33.5) < 0.01)
+
+    let snap = BatterySnapshot(
+        hasBattery: true,
+        percentage: 80,
+        isCharging: false,
+        isCharged: false,
+        isPluggedIn: true,
+        timeRemainingMinutes: nil,
+        telemetry: t
+    )
+    #expect(snap.statusText(alDente: al) == "Sailing (75–80%)")
+}

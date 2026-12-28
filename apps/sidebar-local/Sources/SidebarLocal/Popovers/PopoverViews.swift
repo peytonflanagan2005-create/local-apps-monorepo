@@ -1065,23 +1065,298 @@ struct BatteryPopoverView: View {
 
     var body: some View {
         let s = batteryService.snapshot
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Image(systemName: s.isCharging ? "battery.100.bolt" : "battery.75")
-                    .font(.title2)
-                    .foregroundStyle(.green)
-                VStack(alignment: .leading) {
-                    Text("Battery \(s.percentage)%").font(.headline)
-                    Text(s.statusText).font(.caption).foregroundStyle(.secondary)
+        let ad = batteryService.alDente
+        let t = s.telemetry
+
+        VStack(alignment: .leading, spacing: 11) {
+            // 1. Live Status Header (AlDente style)
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(statusAccentColor.opacity(0.18))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: batteryHeaderSymbol)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(statusAccentColor)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("\(s.percentage)%")
+                            .font(.title3.bold().monospacedDigit())
+                        if s.isLowPowerMode {
+                            Text("LPM")
+                                .font(.system(size: 9, weight: .bold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color.yellow.opacity(0.25), in: Capsule())
+                                .foregroundStyle(.yellow)
+                        }
+                    }
+                    Text(s.statusText(alDente: ad))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let mins = s.timeRemainingMinutes {
+                        Text(s.isCharging ? "\(mins / 60)h \(mins % 60)m to full" : "\(mins / 60)h \(mins % 60)m remaining")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+
+                Spacer()
+
+                if ad.isInstalled {
+                    Button {
+                        batteryService.openAlDente()
+                    } label: {
+                        Label("AlDente", systemImage: ad.isRunning ? "bolt.shield.fill" : "bolt.shield")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help(ad.isRunning ? "AlDente Running — Open Window" : "Launch AlDente")
                 }
             }
-            if let mins = s.timeRemainingMinutes {
-                Text("\(mins / 60)h \(mins % 60)m remaining")
-                    .font(.caption)
+
+            // Battery Fill Gauge + Target Limit Tick
+            GeometryReader { geo in
+                let w = geo.size.width
+                let fillW = max(4, w * CGFloat(s.percentage) / 100.0)
+                let limitX = max(4, min(w - 2, w * CGFloat(ad.chargeLimit) / 100.0))
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(0.1))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(statusAccentColor.gradient)
+                        .frame(width: fillW)
+                    if s.hasBattery {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.9))
+                            .frame(width: 2, height: 14)
+                            .offset(x: limitX - 1)
+                    }
+                }
+            }
+            .frame(height: 10)
+
+            // 2. Charge Limit Slider & Quick Presets
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Charge Limit")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Text("\(ad.chargeLimit)%")
+                        .font(.caption.bold().monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.22), in: Capsule())
+                }
+
+                Slider(
+                    value: Binding(
+                        get: { Double(ad.chargeLimit) },
+                        set: { batteryService.setChargeLimit(Int($0.rounded())) }
+                    ),
+                    in: Double(ad.allowChargeLimitsBelow80 ? 20 : 50)...100,
+                    step: 1
+                )
+
+                HStack(spacing: 6) {
+                    ForEach([50, 75, 80, 90, 100], id: \.self) { preset in
+                        Button("\(preset)%") {
+                            batteryService.setChargeLimit(preset)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(ad.chargeLimit == preset ? .accentColor : .secondary)
+                    }
+                }
+            }
+            .padding(9)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+
+            // 3. AlDente Quick Action Bar (Top Up / Discharge / Pause / Calibrate)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                Button {
+                    batteryService.triggerTopUp()
+                } label: {
+                    Label("Top Up 100%", systemImage: "arrow.up.circle.fill")
+                        .font(.caption2.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    batteryService.triggerDischarge()
+                } label: {
+                    Label("Discharge", systemImage: "minus.circle.fill")
+                        .font(.caption2.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    batteryService.toggleSailingMode()
+                } label: {
+                    Label("Sailing \(ad.sailingModeEnabled ? "On" : "Off")", systemImage: "sailboat.fill")
+                        .font(.caption2.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(ad.sailingModeEnabled ? .cyan : .secondary)
+
+                Button {
+                    batteryService.toggleHeatProtection()
+                } label: {
+                    Label("Heat Guard \(ad.heatProtectionEnabled ? "On" : "Off")", systemImage: "thermometer.medium")
+                        .font(.caption2.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(ad.heatProtectionEnabled ? .orange : .secondary)
+            }
+
+            // 4. Power Flow Widget (Adapter -> System <-> Battery)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Power Flow")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    powerFlowNode(
+                        icon: "powerplug.fill",
+                        title: "Adapter",
+                        value: s.isPluggedIn ? (t.adapterWatts.map { "\($0)W" } ?? "AC") : "Off",
+                        color: s.isPluggedIn ? .green : .secondary
+                    )
+                    Image(systemName: s.isPluggedIn ? "arrow.right" : "xmark")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    powerFlowNode(
+                        icon: "laptopcomputer",
+                        title: "System",
+                        value: s.systemPowerWatts.map { String(format: "%.1fW", $0) } ?? "--",
+                        color: .blue
+                    )
+                    Image(systemName: s.isCharging ? "arrow.right" : (s.isPluggedIn ? "pause.fill" : "arrow.left"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    powerFlowNode(
+                        icon: s.isCharging ? "battery.100.bolt" : "battery.75",
+                        title: "Battery",
+                        value: t.batteryWatts.map { String(format: "%+.1fW", $0) } ?? "--",
+                        color: statusAccentColor
+                    )
+                }
+            }
+            .padding(9)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+
+            // 5. Battery Health, Cycles & Temperature Telemetry
+            HStack(spacing: 10) {
+                telemetryStat(
+                    label: "Health",
+                    value: t.healthPercent.map { "\($0)%" } ?? (t.hardwareHealthPercent.map { "\($0)%" } ?? "--")
+                )
+                Spacer()
+                telemetryStat(
+                    label: "Cycles",
+                    value: t.cycleCount.map { "\($0)" } ?? "--"
+                )
+                Spacer()
+                telemetryStat(
+                    label: "Temp",
+                    value: t.temperatureCelsius.map { String(format: "%.1f°C", $0) } ?? "--"
+                )
+                Spacer()
+                telemetryStat(
+                    label: "Mode",
+                    value: ad.sailingModeEnabled ? "±\(ad.sailingLevel)%" : "Limit"
+                )
+            }
+            .padding(.horizontal, 4)
+
+            if let msg = ad.activeActionMessage {
+                Text(msg)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            HStack {
+                Button("Calibrate") {
+                    batteryService.triggerCalibration()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Button(s.isCharging ? "Pause" : "Resume") {
+                    batteryService.togglePauseCharging()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Spacer()
+
+                Button("Battery Settings") {
+                    batteryService.openBatterySettings()
+                }
+                .buttonStyle(.plain)
+                .font(.caption2)
+                .foregroundStyle(Color.accentColor)
             }
         }
-        .frame(width: 220)
+        .frame(width: 310)
+        .onAppear {
+            batteryService.refresh()
+        }
+    }
+
+    private var statusAccentColor: Color {
+        let s = batteryService.snapshot
+        if s.percentage <= 20 && !s.isCharging { return .red }
+        if s.isCharging { return .green }
+        if s.isPluggedIn && s.percentage >= batteryService.alDente.chargeLimit { return .cyan }
+        if s.isLowPowerMode { return .yellow }
+        return .green
+    }
+
+    private var batteryHeaderSymbol: String {
+        let s = batteryService.snapshot
+        if !s.hasBattery { return "powerplug.fill" }
+        if s.isCharging { return "battery.100.bolt" }
+        if s.isPluggedIn && s.percentage >= batteryService.alDente.chargeLimit { return "pause.circle.fill" }
+        if s.percentage <= 25 { return "battery.25" }
+        if s.percentage <= 55 { return "battery.50" }
+        if s.percentage <= 85 { return "battery.75" }
+        return "battery.100"
+    }
+
+    private func powerFlowNode(icon: String, title: String, value: String, color: Color) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(color)
+            Text(value)
+                .font(.caption2.bold().monospacedDigit())
+            Text(title)
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func telemetryStat(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.caption.weight(.semibold).monospacedDigit())
+        }
     }
 }
 

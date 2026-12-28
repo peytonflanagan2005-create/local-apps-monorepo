@@ -302,13 +302,15 @@ public struct BarView: View {
                 .help("Weather: \(w.locationName)")
             }
 
-            if style.showBattery && !stacked.contains(.battery) && batteryService.snapshot.hasBattery {
+            if style.showBattery && !stacked.contains(.battery) && (batteryService.snapshot.hasBattery || batteryService.alDente.isInstalled) {
                 Button { onOpenPopover(.battery, nil) } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: batteryService.snapshot.isCharging ? "battery.100.bolt" : "battery.75")
-                            .foregroundStyle(batteryService.snapshot.percentage <= 20 ? .red : .green)
-                        if !isVertical {
-                            Text("\(batteryService.snapshot.percentage)%")
+                        let s = batteryService.snapshot
+                        let atLimit = s.isPluggedIn && !s.isCharging && s.percentage >= batteryService.alDente.chargeLimit
+                        Image(systemName: !s.hasBattery ? "bolt.shield.fill" : (s.isCharging ? "battery.100.bolt" : (atLimit ? "pause.circle.fill" : "battery.75")))
+                            .foregroundStyle(s.percentage <= 20 && !s.isCharging ? .red : (atLimit ? .cyan : .green))
+                        if !isVertical && s.hasBattery {
+                            Text("\(s.percentage)%")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(Color(hex: style.textForegroundColorHex))
                         }
@@ -317,7 +319,7 @@ public struct BarView: View {
                     .padding(.vertical, 3)
                 }
                 .buttonStyle(.plain)
-                .help("Battery")
+                .help("Battery & AlDente Controls (Limit \(batteryService.alDente.chargeLimit)%)")
             }
 
             if style.showTrashFolder && !stacked.contains(.trash) {
