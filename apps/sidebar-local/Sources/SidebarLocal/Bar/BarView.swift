@@ -21,9 +21,13 @@ public enum PopoverKind: Equatable {
 public final class BarInteractionState: ObservableObject {
     @Published public var hoveredItemID: String?
     @Published public var isDropTargeted = false
+    @Published public var draggingItemID: String?
+    @Published public var dropTargetItemID: String?
+    @Published public var dropTargetArea: BarArea?
     @Published public var now = Date()
     private var clockTimer: Timer?
     public var pendingHoverTask: Task<Void, Never>?
+    fileprivate var draggedItem: ResolvedBarItem?
 
     public init() {
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -108,11 +112,11 @@ public struct BarView: View {
             if isVertical {
                 VStack(spacing: style.applicationIconSpacing) {
                     if style.showLogo { startMenuButton }
-                    areaStack(startItems)
+                    areaStack(startItems, area: .start)
                     Spacer(minLength: 4)
-                    areaStack(middleItems)
+                    areaStack(middleItems, area: .default)
                     Spacer(minLength: 4)
-                    areaStack(endItems)
+                    areaStack(endItems, area: .end)
                     widgetsStrip
                 }
                 .padding(.vertical, 8)
@@ -120,15 +124,15 @@ public struct BarView: View {
             } else {
                 HStack(spacing: style.applicationIconSpacing) {
                     if style.showLogo { startMenuButton }
-                    areaStack(startItems)
+                    areaStack(startItems, area: .start)
                     if style.barWidthMode != .dynamic || style.barAlignment == .center {
                         Spacer(minLength: 6)
                     }
-                    areaStack(middleItems)
+                    areaStack(middleItems, area: .default)
                     if style.barWidthMode != .dynamic || style.barAlignment == .center {
                         Spacer(minLength: 6)
                     }
-                    areaStack(endItems)
+                    areaStack(endItems, area: .end)
                     widgetsStrip
                 }
                 .padding(.horizontal, 10)
@@ -205,20 +209,44 @@ public struct BarView: View {
     }
 
     @ViewBuilder
-    private func areaStack(_ entries: [ResolvedBarItem]) -> some View {
-        if isVertical {
-            VStack(spacing: style.applicationIconSpacing) {
-                ForEach(entries) { entry in
-                    barItemCell(entry)
+    private func areaStack(_ entries: [ResolvedBarItem], area: BarArea) -> some View {
+        let content = Group {
+            if isVertical {
+                VStack(spacing: style.applicationIconSpacing) {
+                    ForEach(entries) { entry in
+                        barItemCell(entry)
+                    }
                 }
-            }
-        } else {
-            HStack(spacing: style.applicationIconSpacing) {
-                ForEach(entries) { entry in
-                    barItemCell(entry)
+            } else {
+                HStack(spacing: style.applicationIconSpacing) {
+                    ForEach(entries) { entry in
+                        barItemCell(entry)
+                    }
                 }
             }
         }
+        .animation(.spring(response: 0.22, dampingFraction: 0.85), value: entries.map(\.id))
+
+        content
+            .frame(minWidth: (!isVertical && entries.isEmpty && uiState.draggingItemID != nil) ? 26 : nil,
+                   minHeight: (isVertical && entries.isEmpty && uiState.draggingItemID != nil) ? 26 : nil)
+            .padding(entries.isEmpty && uiState.dropTargetArea == area ? 4 : 0)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(uiState.dropTargetArea == area ? Color.accentColor.opacity(0.22) : Color.clear)
+            )
+            .onDrop(
+                of: [UTType.text, UTType.fileURL],
+                delegate: BarAreaDropDelegate(
+                    area: area,
+                    screenID: store.state.settings.individualStylingPerScreen ? screenID : nil,
+                    store: store,
+                    uiState: uiState,
+                    onDropExternalURLs: { providers in
+                        handleDrop(providers: providers, targetArea: area)
+                    }
+                )
+            )
     }
 
     private var startMenuButton: some View {
@@ -555,6 +583,12 @@ public struct BarView: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering in
+                if hovering && uiState.draggingItemID != nil {
+                    uiState.draggingItemID = nil
+                    uiState.draggedItem = nil
+                    uiState.dropTargetItemID = nil
+                    uiState.dropTargetArea = nil
+                }
                 uiState.hoveredItemID = hovering ? item.id : (uiState.hoveredItemID == item.id ? nil : uiState.hoveredItemID)
                 uiState.pendingHoverTask?.cancel()
                 if hovering {
@@ -566,6 +600,30 @@ public struct BarView: View {
                     }
                 }
             }
+            .opacity(uiState.draggingItemID == item.id ? 0.45 : 1.0)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(uiState.dropTargetItemID == item.id ? Color.accentColor : Color.clear, lineWidth: 2)
+            )
+            .onDrag {
+                uiState.pendingHoverTask?.cancel()
+                onDismissPopover()
+                uiState.draggingItemID = item.id
+                uiState.draggedItem = item
+                return NSItemProvider(object: "sidebar-drag:\(item.id)" as NSString)
+            }
+            .onDrop(
+                of: [UTType.text, UTType.fileURL],
+                delegate: BarItemDropDelegate(
+                    targetItem: item,
+                    screenID: store.state.settings.individualStylingPerScreen ? screenID : nil,
+                    store: store,
+                    uiState: uiState,
+                    onDropExternalURLs: { providers in
+                        handleDrop(providers: providers, targetArea: item.area, targetElementID: item.persistedElementID)
+                    }
+                )
+            )
             .contextMenu {
                 itemContextMenu(item)
             }
@@ -720,24 +778,39 @@ public struct BarView: View {
         }
     }
 
-    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+    private func handleDrop(providers: [NSItemProvider], targetArea: BarArea = .default, targetElementID: UUID? = nil) -> Bool {
+        let effectiveScreenID = store.state.settings.individualStylingPerScreen ? screenID : nil
+        var accepted = false
         for provider in providers {
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-                Task { @MainActor in
-                    let path = url.path
-                    if path.hasSuffix(".app") {
-                        let bundle = Bundle(url: url)
-                        let name = url.deletingPathExtension().lastPathComponent
-                        store.pinApplication(name: name, bundleID: bundle?.bundleIdentifier, path: path)
-                    } else {
-                        let el = SidebarElement(kind: .link, title: url.lastPathComponent, path: path)
-                        store.addElement(el)
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                accepted = true
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in
+                        let path = url.path
+                        if path.hasSuffix(".app") {
+                            let bundle = Bundle(url: url)
+                            let name = url.deletingPathExtension().lastPathComponent
+                            store.pinOrMoveRunningApp(
+                                title: name,
+                                bundleID: bundle?.bundleIdentifier,
+                                path: path,
+                                relativeTo: targetElementID,
+                                targetArea: targetArea,
+                                screenID: effectiveScreenID
+                            )
+                        } else {
+                            let el = SidebarElement(kind: .link, title: url.lastPathComponent, path: path, area: targetArea)
+                            store.addElement(el)
+                            if let targetElementID {
+                                store.moveElement(id: el.id, relativeTo: targetElementID, targetArea: targetArea, screenID: effectiveScreenID)
+                            }
+                        }
                     }
                 }
             }
         }
-        return true
+        return accepted
     }
 
     private func resolvedBarItems() -> [ResolvedBarItem] {
@@ -933,4 +1006,170 @@ private struct ResolvedBarItem: Identifiable {
     let isFrontmost: Bool
     let badgeText: String?
     var smartApps: [RunningAppInfo] = []
+}
+
+private struct BarItemDropDelegate: DropDelegate {
+    let targetItem: ResolvedBarItem
+    let screenID: String?
+    let store: SidebarStore
+    let uiState: BarInteractionState
+    let onDropExternalURLs: ([NSItemProvider]) -> Bool
+
+    func dropEntered(info: DropInfo) {
+        MainActor.assumeIsolated {
+            guard let dragged = uiState.draggedItem else {
+                uiState.dropTargetItemID = targetItem.id
+                return
+            }
+            guard dragged.id != targetItem.id else { return }
+            reorder(dragged: dragged)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        MainActor.assumeIsolated {
+            DropProposal(operation: uiState.draggedItem != nil ? .move : .copy)
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        MainActor.assumeIsolated {
+            if uiState.dropTargetItemID == targetItem.id {
+                uiState.dropTargetItemID = nil
+            }
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        MainActor.assumeIsolated {
+            defer {
+                uiState.draggingItemID = nil
+                uiState.draggedItem = nil
+                uiState.dropTargetItemID = nil
+                uiState.dropTargetArea = nil
+            }
+            if let dragged = uiState.draggedItem {
+                if dragged.id != targetItem.id {
+                    reorder(dragged: dragged)
+                }
+                return true
+            }
+            let fileProviders = info.itemProviders(for: [UTType.fileURL])
+            if !fileProviders.isEmpty {
+                return onDropExternalURLs(fileProviders)
+            }
+            return false
+        }
+    }
+
+    @MainActor
+    private func reorder(dragged: ResolvedBarItem) {
+        if let sourceID = dragged.persistedElementID {
+            store.moveElement(
+                id: sourceID,
+                relativeTo: targetItem.persistedElementID,
+                targetArea: targetItem.area,
+                screenID: screenID
+            )
+            uiState.draggedItem = ResolvedBarItem(
+                id: sourceID.uuidString,
+                persistedElementID: sourceID,
+                kind: dragged.kind,
+                area: targetItem.area,
+                displayTitle: dragged.displayTitle,
+                customIconPath: dragged.customIconPath,
+                icon: dragged.icon,
+                path: dragged.path,
+                pid: dragged.pid,
+                isRunning: dragged.isRunning,
+                isFrontmost: dragged.isFrontmost,
+                badgeText: dragged.badgeText,
+                smartApps: dragged.smartApps
+            )
+        } else if case .application(let bid, let path) = dragged.kind {
+            let newID = store.pinOrMoveRunningApp(
+                title: dragged.displayTitle,
+                bundleID: bid,
+                path: path,
+                relativeTo: targetItem.persistedElementID,
+                targetArea: targetItem.area,
+                screenID: screenID
+            )
+            uiState.draggingItemID = newID.uuidString
+            uiState.draggedItem = ResolvedBarItem(
+                id: newID.uuidString,
+                persistedElementID: newID,
+                kind: dragged.kind,
+                area: targetItem.area,
+                displayTitle: dragged.displayTitle,
+                customIconPath: dragged.customIconPath,
+                icon: dragged.icon,
+                path: dragged.path,
+                pid: dragged.pid,
+                isRunning: dragged.isRunning,
+                isFrontmost: dragged.isFrontmost,
+                badgeText: dragged.badgeText,
+                smartApps: dragged.smartApps
+            )
+        }
+    }
+}
+
+private struct BarAreaDropDelegate: DropDelegate {
+    let area: BarArea
+    let screenID: String?
+    let store: SidebarStore
+    let uiState: BarInteractionState
+    let onDropExternalURLs: ([NSItemProvider]) -> Bool
+
+    func dropEntered(info: DropInfo) {
+        MainActor.assumeIsolated {
+            uiState.dropTargetArea = area
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        MainActor.assumeIsolated {
+            DropProposal(operation: uiState.draggedItem != nil ? .move : .copy)
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        MainActor.assumeIsolated {
+            if uiState.dropTargetArea == area {
+                uiState.dropTargetArea = nil
+            }
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        MainActor.assumeIsolated {
+            defer {
+                uiState.draggingItemID = nil
+                uiState.draggedItem = nil
+                uiState.dropTargetItemID = nil
+                uiState.dropTargetArea = nil
+            }
+            if let dragged = uiState.draggedItem {
+                if let sourceID = dragged.persistedElementID {
+                    store.moveElement(id: sourceID, relativeTo: nil, targetArea: area, screenID: screenID)
+                } else if case .application(let bid, let path) = dragged.kind {
+                    _ = store.pinOrMoveRunningApp(
+                        title: dragged.displayTitle,
+                        bundleID: bid,
+                        path: path,
+                        relativeTo: nil,
+                        targetArea: area,
+                        screenID: screenID
+                    )
+                }
+                return true
+            }
+            let fileProviders = info.itemProviders(for: [UTType.fileURL])
+            if !fileProviders.isEmpty {
+                return onDropExternalURLs(fileProviders)
+            }
+            return false
+        }
+    }
 }

@@ -114,6 +114,78 @@ public final class SidebarStore: ObservableObject {
         persistState()
     }
 
+    /// Moves a persisted element before/after `targetID` inside `targetArea`, disabling alphabetical auto-sort so manual order sticks.
+    public func moveElement(
+        id sourceID: UUID,
+        relativeTo targetID: UUID?,
+        targetArea: BarArea,
+        screenID: String? = nil
+    ) {
+        guard sourceID != targetID else { return }
+        var ws = state.activeWorkspace
+        guard let oldIndex = ws.elements.firstIndex(where: { $0.id == sourceID }) else { return }
+        let oldTargetIndex = targetID.flatMap { tid in ws.elements.firstIndex(where: { $0.id == tid }) }
+
+        var el = ws.elements.remove(at: oldIndex)
+        el.area = targetArea
+        if let screenID {
+            el.areaByScreen[screenID] = targetArea
+        }
+
+        if let targetID, let newTargetIdx = ws.elements.firstIndex(where: { $0.id == targetID }) {
+            let insertIdx = (oldTargetIndex != nil && oldIndex < oldTargetIndex!)
+                ? min(ws.elements.count, newTargetIdx + 1)
+                : newTargetIdx
+            ws.elements.insert(el, at: insertIdx)
+        } else {
+            ws.elements.append(el)
+        }
+
+        if state.settings.sortingMode == .alphabetical {
+            state.settings.sortingMode = .default
+        }
+        state.activeWorkspace = ws
+        persistState()
+    }
+
+    /// Pins an unpinned running app if needed and places it at the requested drop target.
+    @discardableResult
+    public func pinOrMoveRunningApp(
+        title: String,
+        bundleID: String?,
+        path: String?,
+        relativeTo targetID: UUID?,
+        targetArea: BarArea,
+        screenID: String? = nil
+    ) -> UUID {
+        var ws = state.activeWorkspace
+        let existingID = ws.elements.first(where: {
+            $0.kind == .application && (
+                (bundleID != nil && $0.bundleIdentifier == bundleID)
+                || (path != nil && $0.path == path)
+            )
+        })?.id
+
+        let elementID: UUID
+        if let existingID {
+            elementID = existingID
+        } else {
+            let created = SidebarElement(
+                kind: .application,
+                title: title,
+                bundleIdentifier: bundleID,
+                path: path,
+                area: targetArea,
+                pinnedScreens: ["all"]
+            )
+            ws.elements.append(created)
+            state.activeWorkspace = ws
+            elementID = created.id
+        }
+        moveElement(id: elementID, relativeTo: targetID, targetArea: targetArea, screenID: screenID)
+        return elementID
+    }
+
     public func moveElement(id: UUID, toEdge edge: String) {
         var ws = state.activeWorkspace
         guard let idx = ws.elements.firstIndex(where: { $0.id == id }) else { return }

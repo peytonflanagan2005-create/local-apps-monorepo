@@ -562,3 +562,45 @@ private func makeTempDir() throws -> URL {
     // Onscreen real window is included
     #expect(WindowService.shouldIncludeRawWindow(isOnScreen: true, alpha: 1, bounds: large, resolvedTitle: "Document", hasAXMatch: true, axListWasAvailable: true) == true)
 }
+
+@MainActor
+@Test func sidebarStoreDragReorderAndCrossAreaMoves() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let ds = DataStore(baseDirectory: dir)
+    let store = SidebarStore(dataStore: ds)
+    store.state.workspaces = [
+        Workspace(name: "Test", elements: [
+            SidebarElement(kind: .application, title: "Safari", bundleIdentifier: "com.apple.Safari", area: .default),
+            SidebarElement(kind: .application, title: "Mail", bundleIdentifier: "com.apple.mail", area: .default),
+            SidebarElement(kind: .link, title: "Downloads", path: "/Users/test/Downloads", area: .end)
+        ])
+    ]
+    store.state.activeWorkspaceID = store.state.workspaces[0].id
+    store.state.settings.sortingMode = .alphabetical
+
+    let safariID = store.state.activeWorkspace.elements[0].id
+    let mailID = store.state.activeWorkspace.elements[1].id
+    let downloadsID = store.state.activeWorkspace.elements[2].id
+
+    // Drag Safari onto Mail -> Safari moves after Mail and switches off alphabetical lock
+    store.moveElement(id: safariID, relativeTo: mailID, targetArea: .default)
+    #expect(store.state.settings.sortingMode == .default)
+    #expect(store.state.activeWorkspace.elements.prefix(2).map(\.title) == ["Mail", "Safari"])
+
+    // Drag Downloads folder from .end to before Mail in .start
+    store.moveElement(id: downloadsID, relativeTo: mailID, targetArea: .start)
+    let movedDownloads = store.state.activeWorkspace.elements.first { $0.id == downloadsID }
+    #expect(movedDownloads?.area == .start)
+    #expect(store.state.activeWorkspace.elements.map(\.title) == ["Downloads", "Mail", "Safari"])
+
+    // Dragging an unpinned running app pins it right next to target
+    let notesID = store.pinOrMoveRunningApp(
+        title: "Notes",
+        bundleID: "com.apple.Notes",
+        path: "/System/Applications/Notes.app",
+        relativeTo: safariID,
+        targetArea: .default
+    )
+    #expect(store.state.activeWorkspace.elements.contains { $0.id == notesID && $0.title == "Notes" })
+}
