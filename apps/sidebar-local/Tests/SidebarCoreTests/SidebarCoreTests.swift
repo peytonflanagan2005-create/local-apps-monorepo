@@ -527,3 +527,13 @@ private func makeTempDir() throws -> URL {
 @Test func screenCaptureDoesNotDefaultToDeniedWithoutFailure() {
     #expect(ScreenCaptureService.shared.screenCaptureAccessDenied == false)
 }
+
+@Test func autoUpdateLoopDecisionPreventsDuplicateInstalls() {
+    let zipAsset = SidebarGitHubAsset(name: "SidebarLocal.app.zip", browserDownloadURL: URL(string: "https://example.com/SidebarLocal.app.zip")!)
+    let rel = SidebarGitHubRelease(tagName: "sidebar-v1.0.2", name: "1.0.2", body: nil, htmlURL: URL(string: "https://example.com")!, draft: false, prerelease: false, assets: [zipAsset])
+
+    #expect(GitHubReleaseUpdaterService.shouldAutoInstall(release: rel, currentVersion: "1.0.0", lastInstalledTag: nil, autoInstallEnabled: true) == true)
+    #expect(GitHubReleaseUpdaterService.shouldAutoInstall(release: rel, currentVersion: "1.0.2", lastInstalledTag: nil, autoInstallEnabled: true) == false)
+    #expect(GitHubReleaseUpdaterService.shouldAutoInstall(release: rel, currentVersion: "1.0.0", lastInstalledTag: "sidebar-v1.0.2", autoInstallEnabled: true) == false)
+    #expect(GitHubReleaseUpdaterService.shouldAutoInstall(release: rel, currentVersion: "1.0.0", lastInstalledTag: nil, autoInstallEnabled: false) == false)
+}

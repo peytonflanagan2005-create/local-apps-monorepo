@@ -31,20 +31,27 @@ public struct SidebarGitHubRelease: Codable, Equatable, Sendable {
     }
 }
 
-/// Checks GitHub Releases on `local-apps-monorepo` (`sidebar-v*`) and self-updates `SidebarLocal.app`.
+/// Checks GitHub Releases on `local-apps-monorepo` (`sidebar-v*`) in a hands-free loop and self-updates `SidebarLocal.app`.
 @MainActor
 public final class GitHubReleaseUpdaterService: ObservableObject {
     public static let shared = GitHubReleaseUpdaterService()
-    public nonisolated static let currentVersion = "1.0.0"
+    nonisolated public static let currentVersion = "1.0.0"
+    nonisolated public static let lastInstalledTagDefaultsKey = "SidebarLocalLastInstalledReleaseTag"
 
     @Published public var isChecking = false
+    @Published public var isInstalling = false
     @Published public var updateAvailable = false
     @Published public var latestRelease: SidebarGitHubRelease?
-    @Published public var statusText = "Version \(GitHubReleaseUpdaterService.currentVersion)"
+    @Published public var statusText = "Auto-update loop active"
+    @Published public private(set) var lastCheckedAt: Date?
 
     public let owner: String
     public let repo: String
     public let tagPrefix: String
+
+    private var loopTimer: Timer?
+    private var initialDelayTask: Task<Void, Never>?
+    private var wakeObserver: NSObjectProtocol?
 
     public init(
         owner: String = "peytonflanagan2005-create",
@@ -56,52 +63,115 @@ public final class GitHubReleaseUpdaterService: ObservableObject {
         self.tagPrefix = tagPrefix
     }
 
-    public func checkForUpdates() async {
-        guard !isChecking else { return }
+    public var resolvedCurrentVersion: String {
+        if let bundleVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+           !bundleVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return bundleVersion
+        }
+        return Self.currentVersion
+    }
+
+    /// Starts continuous hands-free update polling (at startup, on wake, and every `interval` seconds).
+    public func startAutoUpdateLoop(store: SidebarStore, interval: TimeInterval = 1800) {
+        stopAutoUpdateLoop()
+
+        initialDelayTask = Task { [weak self, weak store] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard let self, let store, !Task.isCancelled else { return }
+            await self.checkForUpdates(autoInstall: store.state.settings.autoInstallAppUpdates)
+        }
+
+        loopTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self, weak store] _ in
+            Task { @MainActor in
+                guard let self, let store else { return }
+                await self.checkForUpdates(autoInstall: store.state.settings.autoInstallAppUpdates)
+            }
+        }
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self, weak store] _ in
+            Task { @MainActor in
+                guard let self, let store else { return }
+                await self.checkForUpdates(autoInstall: store.state.settings.autoInstallAppUpdates)
+            }
+        }
+    }
+
+    public func stopAutoUpdateLoop() {
+        initialDelayTask?.cancel()
+        initialDelayTask = nil
+        loopTimer?.invalidate()
+        loopTimer = nil
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+    }
+
+    public func checkForUpdates(autoInstall: Bool = false) async {
+        guard !isChecking && !isInstalling else { return }
         guard let url = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases?per_page=25") else { return }
         isChecking = true
-        statusText = "Checking GitHub Releases..."
-        defer { isChecking = false }
+        let installedVer = resolvedCurrentVersion
+        statusText = "Checking for updates (v\(installedVer))..."
+        defer {
+            isChecking = false
+            lastCheckedAt = Date()
+        }
 
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("SidebarLocal/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("SidebarLocal/\(installedVer)", forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, http.statusCode == 404 {
                 updateAvailable = false
-                statusText = "No releases published yet."
+                statusText = "Up to date (v\(installedVer)) — auto-check active."
                 return
             }
             let releases = try JSONDecoder().decode([SidebarGitHubRelease].self, from: data)
             guard let release = Self.selectMatchingRelease(from: releases, tagPrefix: tagPrefix) else {
                 updateAvailable = false
-                statusText = "No \(tagPrefix)* release found (v\(Self.currentVersion))."
+                statusText = "Up to date (v\(installedVer)) — auto-check active."
                 return
             }
             latestRelease = release
-            if Self.isVersion(release.tagName, newerThan: Self.currentVersion) {
+            let lastInstalledTag = UserDefaults.standard.string(forKey: Self.lastInstalledTagDefaultsKey)
+            if Self.isVersion(release.tagName, newerThan: installedVer) {
                 updateAvailable = true
-                statusText = "Update available: \(release.tagName)"
+                statusText = "Update ready: \(release.tagName)"
+                if Self.shouldAutoInstall(
+                    release: release,
+                    currentVersion: installedVer,
+                    lastInstalledTag: lastInstalledTag,
+                    autoInstallEnabled: autoInstall
+                ) {
+                    await installUpdate()
+                }
             } else {
                 updateAvailable = false
-                statusText = "Up to date (v\(Self.currentVersion))."
+                statusText = "Up to date (v\(installedVer))."
             }
         } catch {
-            statusText = "Update check failed: \(error.localizedDescription)"
+            statusText = "Auto-check paused: \(error.localizedDescription)"
         }
     }
 
     public func installUpdate() async {
-        guard let release = latestRelease else { return }
+        guard !isInstalling, let release = latestRelease else { return }
         guard let asset = release.assets.first(where: { $0.name == "SidebarLocal.app.zip" })
             ?? release.assets.first(where: { $0.name.hasSuffix(".zip") }) else {
-            NSWorkspace.shared.open(release.htmlURL)
             return
         }
 
+        isInstalling = true
         statusText = "Downloading \(asset.name)..."
+        defer { isInstalling = false }
+
         do {
             let (tempURL, _) = try await URLSession.shared.download(from: asset.browserDownloadURL)
             let fm = FileManager.default
@@ -126,6 +196,8 @@ public final class GitHubReleaseUpdaterService: ObservableObject {
                 return
             }
 
+            UserDefaults.standard.set(release.tagName, forKey: Self.lastInstalledTagDefaultsKey)
+
             let currentBundle = Bundle.main.bundleURL
             let targetApp = currentBundle.pathExtension == "app"
                 ? currentBundle
@@ -147,13 +219,16 @@ public final class GitHubReleaseUpdaterService: ObservableObject {
               xattr -dr com.apple.quarantine "\(candidateApp.path)" 2>/dev/null || true
               rm -rf "\(targetApp.path)"
               mv "\(candidateApp.path)" "\(targetApp.path)"
+              if security find-identity -v -p codesigning 2>/dev/null | grep -q "SidebarLocal Signing"; then
+                codesign --force --deep --sign "SidebarLocal Signing" "\(targetApp.path)" 2>/dev/null || true
+              fi
               touch "\(targetApp.path)"
               rm -rf "\(workDir.path)"
               open -n "\(targetApp.path)"
             ' >/dev/null 2>&1 &
             """
 
-            statusText = "Installing update and relaunching..."
+            statusText = "Installing \(release.tagName) and relaunching..."
             let updater = Process()
             updater.executableURL = URL(fileURLWithPath: "/bin/sh")
             updater.arguments = ["-c", script]
@@ -166,6 +241,18 @@ public final class GitHubReleaseUpdaterService: ObservableObject {
         } catch {
             statusText = "Update failed: \(error.localizedDescription)"
         }
+    }
+
+    nonisolated public static func shouldAutoInstall(
+        release: SidebarGitHubRelease,
+        currentVersion: String,
+        lastInstalledTag: String?,
+        autoInstallEnabled: Bool
+    ) -> Bool {
+        guard autoInstallEnabled else { return false }
+        guard lastInstalledTag != release.tagName else { return false }
+        guard isVersion(release.tagName, newerThan: currentVersion) else { return false }
+        return release.assets.contains { $0.name == "SidebarLocal.app.zip" || $0.name.hasSuffix(".zip") }
     }
 
     nonisolated public static func selectMatchingRelease(

@@ -84,6 +84,7 @@ public final class BarCoordinator: ObservableObject {
         }
 
         UpstreamUpdateService.shared.startPeriodicSync(store: store)
+        GitHubReleaseUpdaterService.shared.startAutoUpdateLoop(store: store)
 
         if store.state.settings.syncDockFoldersLocal {
             _ = try? store.importDockFoldersLocal()
@@ -137,6 +138,7 @@ public final class BarCoordinator: ObservableObject {
         weatherTimer?.invalidate()
         DockFoldersImportService.shared.stopWatching()
         UpstreamUpdateService.shared.stopPeriodicSync()
+        GitHubReleaseUpdaterService.shared.stopAutoUpdateLoop()
         DockTileHostClient.shared.shutdown()
         TitleBarDoubleClickService.shared.stop()
         SnapOverlayController.shared.stop()

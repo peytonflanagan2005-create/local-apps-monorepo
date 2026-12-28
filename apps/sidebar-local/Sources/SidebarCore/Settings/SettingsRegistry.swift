@@ -452,6 +452,7 @@ public final class SettingsRegistry: @unchecked Sendable {
         addGlobalBool("expert.allowScripting", category: "expert", title: "Allow AI assistants and scripts", summary: "Enable MCP / scripting queries against SidebarLocal.", whereInSettings: "Settings → Expert → AI assistants & scripting", keyPath: \.allowScripting)
         addGlobalBool("expert.allowScriptingChanges", category: "expert", title: "Allow scripted changes", summary: "Allow MCP / scripts to modify settings and bar items.", whereInSettings: "Settings → Expert → AI assistants & scripting", keyPath: \.allowScriptingChanges)
         addGlobalBool("expert.autoSyncUpstreamUpdates", category: "expert", title: "Auto-decompile upstream updates", summary: "Automatically download new Sidebar releases, diff them, and run headless Ghidra decompilation on changed binaries.", whereInSettings: "Settings → Upstream Updates", keyPath: \.autoSyncUpstreamUpdates)
+        addGlobalBool("general.autoInstallAppUpdates", category: "general", title: "Looping hands-free app auto-update", summary: "Continuously check for SidebarLocal GitHub releases and automatically install & relaunch updates without opening Settings.", whereInSettings: "Settings → Upstream Updates", keyPath: \.autoInstallAppUpdates)
 
         self.styleBindings = styles
         self.globalBindings = globals

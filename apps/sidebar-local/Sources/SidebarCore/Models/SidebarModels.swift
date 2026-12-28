@@ -814,6 +814,7 @@ public struct GlobalSettings: Codable, Equatable, Sendable {
     public var allowScripting: Bool
     public var allowScriptingChanges: Bool
     public var autoSyncUpstreamUpdates: Bool
+    public var autoInstallAppUpdates: Bool
 
     public init(
         applicationSwitchingMode: ApplicationSwitchingMode = .gnome,
@@ -859,7 +860,8 @@ public struct GlobalSettings: Codable, Equatable, Sendable {
         launchAtLogin: Bool = false,
         allowScripting: Bool = false,
         allowScriptingChanges: Bool = false,
-        autoSyncUpstreamUpdates: Bool = true
+        autoSyncUpstreamUpdates: Bool = true,
+        autoInstallAppUpdates: Bool = true
     ) {
         self.applicationSwitchingMode = applicationSwitchingMode
         self.secondClickAction = secondClickAction
@@ -905,6 +907,57 @@ public struct GlobalSettings: Codable, Equatable, Sendable {
         self.allowScripting = allowScripting
         self.allowScriptingChanges = allowScriptingChanges
         self.autoSyncUpstreamUpdates = autoSyncUpstreamUpdates
+        self.autoInstallAppUpdates = autoInstallAppUpdates
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = GlobalSettings()
+        applicationSwitchingMode = try c.decodeIfPresent(ApplicationSwitchingMode.self, forKey: .applicationSwitchingMode) ?? d.applicationSwitchingMode
+        secondClickAction = try c.decodeIfPresent(SecondClickAction.self, forKey: .secondClickAction) ?? d.secondClickAction
+        secondClickTrigger = try c.decodeIfPresent(SecondClickTrigger.self, forKey: .secondClickTrigger) ?? d.secondClickTrigger
+        moveWindowsToClickedScreen = try c.decodeIfPresent(Bool.self, forKey: .moveWindowsToClickedScreen) ?? d.moveWindowsToClickedScreen
+        onlyOnActiveScreen = try c.decodeIfPresent(Bool.self, forKey: .onlyOnActiveScreen) ?? d.onlyOnActiveScreen
+        onlyOnActiveSpaces = try c.decodeIfPresent(Bool.self, forKey: .onlyOnActiveSpaces) ?? d.onlyOnActiveSpaces
+        onlyShowPinnedApplications = try c.decodeIfPresent(Bool.self, forKey: .onlyShowPinnedApplications) ?? d.onlyShowPinnedApplications
+        showApplicationsWithNoWindows = try c.decodeIfPresent(Bool.self, forKey: .showApplicationsWithNoWindows) ?? d.showApplicationsWithNoWindows
+        hideGroupedRunningAppsFromMainBar = try c.decodeIfPresent(Bool.self, forKey: .hideGroupedRunningAppsFromMainBar) ?? d.hideGroupedRunningAppsFromMainBar
+        syncDockFoldersLocal = try c.decodeIfPresent(Bool.self, forKey: .syncDockFoldersLocal) ?? d.syncDockFoldersLocal
+        showFullscreenApps = try c.decodeIfPresent(Bool.self, forKey: .showFullscreenApps) ?? d.showFullscreenApps
+        showPreviews = try c.decodeIfPresent(Bool.self, forKey: .showPreviews) ?? d.showPreviews
+        showBigPreview = try c.decodeIfPresent(Bool.self, forKey: .showBigPreview) ?? d.showBigPreview
+        showPreviewWindowActions = try c.decodeIfPresent(Bool.self, forKey: .showPreviewWindowActions) ?? d.showPreviewWindowActions
+        showApplicationTitleOnHover = try c.decodeIfPresent(Bool.self, forKey: .showApplicationTitleOnHover) ?? d.showApplicationTitleOnHover
+        sortingMode = try c.decodeIfPresent(SortMode.self, forKey: .sortingMode) ?? d.sortingMode
+        sortDirection = try c.decodeIfPresent(SortDirection.self, forKey: .sortDirection) ?? d.sortDirection
+        orderWindowsBySpace = try c.decodeIfPresent(Bool.self, forKey: .orderWindowsBySpace) ?? d.orderWindowsBySpace
+        preventOverlapping = try c.decodeIfPresent(Bool.self, forKey: .preventOverlapping) ?? d.preventOverlapping
+        forceStrictOverlappingPrevention = try c.decodeIfPresent(Bool.self, forKey: .forceStrictOverlappingPrevention) ?? d.forceStrictOverlappingPrevention
+        preventOverlappingGap = try c.decodeIfPresent(Double.self, forKey: .preventOverlappingGap) ?? d.preventOverlappingGap
+        autoHideShowDelay = try c.decodeIfPresent(Double.self, forKey: .autoHideShowDelay) ?? d.autoHideShowDelay
+        autoHideHideDelay = try c.decodeIfPresent(Double.self, forKey: .autoHideHideDelay) ?? d.autoHideHideDelay
+        previewWindowDelay = try c.decodeIfPresent(Double.self, forKey: .previewWindowDelay) ?? d.previewWindowDelay
+        fullSizePreviewDelay = try c.decodeIfPresent(Double.self, forKey: .fullSizePreviewDelay) ?? d.fullSizePreviewDelay
+        confirmBeforeEmptyingTrash = try c.decodeIfPresent(Bool.self, forKey: .confirmBeforeEmptyingTrash) ?? d.confirmBeforeEmptyingTrash
+        interactiveTrashIcon = try c.decodeIfPresent(Bool.self, forKey: .interactiveTrashIcon) ?? d.interactiveTrashIcon
+        liveAppIconsEnabled = try c.decodeIfPresent(Bool.self, forKey: .liveAppIconsEnabled) ?? d.liveAppIconsEnabled
+        hapticFeedbackEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticFeedbackEnabled) ?? d.hapticFeedbackEnabled
+        windowSnapEnabled = try c.decodeIfPresent(Bool.self, forKey: .windowSnapEnabled) ?? d.windowSnapEnabled
+        windowSnapQuadrantSnappingEnabled = try c.decodeIfPresent(Bool.self, forKey: .windowSnapQuadrantSnappingEnabled) ?? d.windowSnapQuadrantSnappingEnabled
+        windowSnapShowLayoutsWhileDragging = try c.decodeIfPresent(Bool.self, forKey: .windowSnapShowLayoutsWhileDragging) ?? d.windowSnapShowLayoutsWhileDragging
+        windowSnapOpenSwitcherAfterSnapping = try c.decodeIfPresent(Bool.self, forKey: .windowSnapOpenSwitcherAfterSnapping) ?? d.windowSnapOpenSwitcherAfterSnapping
+        windowSnapTitleBarDoubleClickMaximize = try c.decodeIfPresent(Bool.self, forKey: .windowSnapTitleBarDoubleClickMaximize) ?? d.windowSnapTitleBarDoubleClickMaximize
+        windowSwitcherEnabled = try c.decodeIfPresent(Bool.self, forKey: .windowSwitcherEnabled) ?? d.windowSwitcherEnabled
+        individualStylingPerScreen = try c.decodeIfPresent(Bool.self, forKey: .individualStylingPerScreen) ?? d.individualStylingPerScreen
+        showIconInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showIconInMenuBar) ?? d.showIconInMenuBar
+        showInFinderContextMenu = try c.decodeIfPresent(Bool.self, forKey: .showInFinderContextMenu) ?? d.showInFinderContextMenu
+        showSidebarInMissionControl = try c.decodeIfPresent(Bool.self, forKey: .showSidebarInMissionControl) ?? d.showSidebarInMissionControl
+        hideNativeDockWhenRunning = try c.decodeIfPresent(Bool.self, forKey: .hideNativeDockWhenRunning) ?? d.hideNativeDockWhenRunning
+        launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        allowScripting = try c.decodeIfPresent(Bool.self, forKey: .allowScripting) ?? d.allowScripting
+        allowScriptingChanges = try c.decodeIfPresent(Bool.self, forKey: .allowScriptingChanges) ?? d.allowScriptingChanges
+        autoSyncUpstreamUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoSyncUpstreamUpdates) ?? d.autoSyncUpstreamUpdates
+        autoInstallAppUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoInstallAppUpdates) ?? d.autoInstallAppUpdates
     }
 }
 

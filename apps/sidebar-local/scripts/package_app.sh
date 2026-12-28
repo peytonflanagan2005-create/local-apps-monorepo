@@ -11,6 +11,9 @@ swift build -c release --disable-sandbox
 
 BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path)"
 APP_DIR="$ROOT_DIR/dist/SidebarLocal.app"
+APP_VERSION="${SIDEBAR_VERSION:-1.0.0}"
+APP_VERSION="${APP_VERSION#sidebar-v}"
+APP_VERSION="${APP_VERSION#v}"
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Helpers" "$APP_DIR/Contents/Resources"
 
@@ -27,7 +30,7 @@ echo "Generating AppIcon.icns..."
 swift "$ROOT_DIR/scripts/generate_app_icon.swift" "$APP_DIR/Contents/Resources/AppIcon.icns"
 cp "$ROOT_DIR/Sources/SidebarLocal/Resources/SidebarLocal.sdef" "$APP_DIR/Contents/Resources/SidebarLocal.sdef"
 
-cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
+cat > "$APP_DIR/Contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -49,7 +52,7 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>CFBundleURLTypes</key>

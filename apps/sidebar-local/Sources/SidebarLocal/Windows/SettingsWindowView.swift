@@ -477,14 +477,20 @@ public struct SettingsWindowView: View {
 
             GroupBox("SidebarLocal Self-Update (GitHub Releases)") {
                 VStack(alignment: .leading, spacing: 8) {
+                    Toggle(
+                        "Automatically download, install & relaunch updates (loops every 30 min)",
+                        isOn: $store.state.settings.autoInstallAppUpdates
+                    )
                     Text(githubUpdater.statusText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     HStack(spacing: 10) {
-                        Button(githubUpdater.isChecking ? "Checking..." : "Check GitHub Releases") {
-                            Task { await githubUpdater.checkForUpdates() }
+                        Button(githubUpdater.isChecking ? "Checking..." : "Check Now") {
+                            Task {
+                                await githubUpdater.checkForUpdates(autoInstall: store.state.settings.autoInstallAppUpdates)
+                            }
                         }
-                        .disabled(githubUpdater.isChecking)
+                        .disabled(githubUpdater.isChecking || githubUpdater.isInstalling)
 
                         if githubUpdater.updateAvailable {
                             Button("Install & Relaunch") {
