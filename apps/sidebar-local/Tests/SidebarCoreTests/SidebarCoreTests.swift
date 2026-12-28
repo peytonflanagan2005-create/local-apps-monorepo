@@ -620,3 +620,26 @@ private func makeTempDir() throws -> URL {
     let defaultTitlesAfter = store.state.activeWorkspace.elements.filter { $0.area == .default }.map(\.title)
     #expect(defaultTitlesAfter.firstIndex(of: "Mail")! > 0)
 }
+
+@Test func autoHiddenBarSlideAndEdgeTriggerGeometry() {
+    let screen = CGRect(x: 0, y: 0, width: 1710, height: 1073)
+    let visibleBottom = CGRect(x: 400, y: 6, width: 910, height: 56)
+
+    let loweredBottom = WindowSnapService.autoHiddenBarFrame(visibleBarFrame: visibleBottom, screenFrame: screen, position: .bottom)
+    #expect(loweredBottom.maxY <= screen.minY + 0.5)
+    #expect(loweredBottom.size == visibleBottom.size)
+
+    let peekedBottom = WindowSnapService.autoHiddenBarFrame(visibleBarFrame: visibleBottom, screenFrame: screen, position: .bottom, peekVisiblePercentage: 10)
+    #expect(peekedBottom.maxY > screen.minY)
+    #expect(peekedBottom.maxY < visibleBottom.minY + 10)
+
+    let visibleLeft = CGRect(x: 6, y: 200, width: 56, height: 600)
+    let loweredLeft = WindowSnapService.autoHiddenBarFrame(visibleBarFrame: visibleLeft, screenFrame: screen, position: .left)
+    #expect(loweredLeft.maxX <= screen.minX + 0.5)
+
+    let fullTrigger = WindowSnapService.edgeTriggerRect(screenFrame: screen, visibleBarFrame: visibleBottom, position: .bottom, limitToBar: false)
+    #expect(fullTrigger.width == screen.width)
+    let limitedTrigger = WindowSnapService.edgeTriggerRect(screenFrame: screen, visibleBarFrame: visibleBottom, position: .bottom, limitToBar: true)
+    #expect(limitedTrigger.width == visibleBottom.width)
+    #expect(limitedTrigger.minX == visibleBottom.minX)
+}

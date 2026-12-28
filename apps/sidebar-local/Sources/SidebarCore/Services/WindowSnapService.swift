@@ -168,4 +168,64 @@ public final class WindowSnapService: ObservableObject {
         let clampedY = max(visibleFrame.minY + margin, min(visibleFrame.maxY - height - margin, rawY))
         return CGRect(x: clampedX.rounded(), y: clampedY.rounded(), width: width.rounded(), height: height.rounded())
     }
+
+    /// Computes the lowered/slid-off-screen frame for Dock-style auto-hide along the bar's screen edge.
+    nonisolated public static func autoHiddenBarFrame(
+        visibleBarFrame: CGRect,
+        screenFrame: CGRect,
+        position: ScreenPosition,
+        peekVisiblePercentage: Double = 0
+    ) -> CGRect {
+        let peekFrac = max(0, min(0.4, peekVisiblePercentage / 100.0))
+        switch position {
+        case .bottom:
+            let peekPx = (visibleBarFrame.height * peekFrac).rounded()
+            return CGRect(
+                x: visibleBarFrame.origin.x,
+                y: screenFrame.minY - visibleBarFrame.height + peekPx,
+                width: visibleBarFrame.width,
+                height: visibleBarFrame.height
+            )
+        case .left:
+            let peekPx = (visibleBarFrame.width * peekFrac).rounded()
+            return CGRect(
+                x: screenFrame.minX - visibleBarFrame.width + peekPx,
+                y: visibleBarFrame.origin.y,
+                width: visibleBarFrame.width,
+                height: visibleBarFrame.height
+            )
+        case .right:
+            let peekPx = (visibleBarFrame.width * peekFrac).rounded()
+            return CGRect(
+                x: screenFrame.maxX - peekPx,
+                y: visibleBarFrame.origin.y,
+                width: visibleBarFrame.width,
+                height: visibleBarFrame.height
+            )
+        }
+    }
+
+    /// Computes the thin edge activation strip that raises an auto-hidden Sidebar on cursor touch.
+    nonisolated public static func edgeTriggerRect(
+        screenFrame: CGRect,
+        visibleBarFrame: CGRect,
+        position: ScreenPosition,
+        limitToBar: Bool,
+        thickness: CGFloat = 6
+    ) -> CGRect {
+        switch position {
+        case .bottom:
+            let x = limitToBar ? visibleBarFrame.minX : screenFrame.minX
+            let w = limitToBar ? visibleBarFrame.width : screenFrame.width
+            return CGRect(x: x, y: screenFrame.minY, width: w, height: thickness)
+        case .left:
+            let y = limitToBar ? visibleBarFrame.minY : screenFrame.minY
+            let h = limitToBar ? visibleBarFrame.height : screenFrame.height
+            return CGRect(x: screenFrame.minX, y: y, width: thickness, height: h)
+        case .right:
+            let y = limitToBar ? visibleBarFrame.minY : screenFrame.minY
+            let h = limitToBar ? visibleBarFrame.height : screenFrame.height
+            return CGRect(x: screenFrame.maxX - thickness, y: y, width: thickness, height: h)
+        }
+    }
 }

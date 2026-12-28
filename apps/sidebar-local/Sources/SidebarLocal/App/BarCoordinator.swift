@@ -22,6 +22,10 @@ public final class BarCoordinator: ObservableObject {
     private var iconDesignerWindow: NSWindow?
 
     private var hiddenScreens = Set<String>()
+    private var manualHiddenScreens = Set<String>()
+    private var visibleBarFrames: [String: NSRect] = [:]
+    private var pendingAutoHideTasks: [String: Task<Void, Never>] = [:]
+    private var autoHideMouseMonitor: Any?
     private var overlapTimer: Timer?
     private var weatherTimer: Timer?
     private var screenObserver: NSObjectProtocol?
@@ -123,9 +127,16 @@ public final class BarCoordinator: ObservableObject {
             }
             .store(in: &cancellables)
 
-        overlapTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
+        overlapTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.evaluateOverlapAndAutoHide()
+            }
+        }
+
+        autoHideMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+            let loc = NSEvent.mouseLocation
+            Task { @MainActor [weak self] in
+                self?.handleMouseMovedForAutoHide(at: loc)
             }
         }
 
@@ -135,6 +146,12 @@ public final class BarCoordinator: ObservableObject {
     public func shutdown() {
         overlapTimer?.invalidate()
         weatherTimer?.invalidate()
+        if let autoHideMouseMonitor {
+            NSEvent.removeMonitor(autoHideMouseMonitor)
+            self.autoHideMouseMonitor = nil
+        }
+        for task in pendingAutoHideTasks.values { task.cancel() }
+        pendingAutoHideTasks.removeAll()
         DockFoldersImportService.shared.stopWatching()
         UpstreamUpdateService.shared.stopPeriodicSync()
         GitHubReleaseUpdaterService.shared.stopAutoUpdateLoop()
@@ -226,30 +243,105 @@ public final class BarCoordinator: ObservableObject {
             },
             onClearView: { [weak self] action in
                 self?.performClearView(action)
+            },
+            onLowerSidebar: { [weak self] in
+                self?.toggleLowerRaise(screenID: sid)
             }
         )
 
+        let raisedFrame: NSRect
         if let existingHosting = panel.contentView as? NSHostingView<BarView> {
             existingHosting.rootView = rootView
             existingHosting.invalidateIntrinsicContentSize()
             existingHosting.layoutSubtreeIfNeeded()
-            let frame = computeBarFrame(on: screen, style: style, fittingSize: existingHosting.fittingSize)
-            panel.setFrame(frame, display: true)
+            raisedFrame = computeBarFrame(on: screen, style: style, fittingSize: existingHosting.fittingSize)
         } else {
             let hosting = NSHostingView(rootView: rootView)
             panel.contentView = hosting
-            let frame = computeBarFrame(on: screen, style: style, fittingSize: hosting.fittingSize)
-            panel.setFrame(frame, display: true)
+            raisedFrame = computeBarFrame(on: screen, style: style, fittingSize: hosting.fittingSize)
         }
 
-        if hiddenScreens.contains(sid) {
-            panel.alphaValue = style.peekWhenAutoHidden ? 0.25 : 0.01
-            installEdgeCatcher(on: screen, style: style)
+        visibleBarFrames[sid] = raisedFrame
+        let isHidden = hiddenScreens.contains(sid) || manualHiddenScreens.contains(sid)
+        applyBarVisibility(hidden: isHidden, on: screen, style: style, animated: false)
+        panel.orderFrontRegardless()
+    }
+
+    /// Toggles Dock-style Auto-Hide (`always` <-> `disabled`) on the active or all screens.
+    public func toggleAutoHideMode() {
+        let current = store.state.sharedStyle.autoHideMode
+        store.state.sharedStyle.autoHideMode = (current == .always) ? .disabled : .always
+        for sid in store.state.screenStyles.keys {
+            store.state.screenStyles[sid]?.autoHideMode = store.state.sharedStyle.autoHideMode
+        }
+        store.persistState()
+        rebuildBars()
+    }
+
+    /// Immediately lowers or raises the Sidebar (when lowered, hovering the screen edge raises it back).
+    public func toggleLowerRaise(screenID: String? = nil) {
+        let targetScreen = screenID.flatMap { id in NSScreen.screens.first(where: { $0.displayIDString == id }) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let screen = targetScreen else { return }
+        let sid = screen.displayIDString
+        let style = store.state.style(for: sid)
+        let currentlyHidden = hiddenScreens.contains(sid) || manualHiddenScreens.contains(sid)
+        if currentlyHidden {
+            manualHiddenScreens.remove(sid)
+            hiddenScreens.remove(sid)
+            applyBarVisibility(hidden: false, on: screen, style: style, animated: true)
         } else {
-            panel.alphaValue = 1.0
+            manualHiddenScreens.insert(sid)
+            applyBarVisibility(hidden: true, on: screen, style: style, animated: true)
+        }
+    }
+
+    private func applyBarVisibility(hidden: Bool, on screen: NSScreen, style: ScreenStyle, animated: Bool) {
+        let sid = screen.displayIDString
+        guard let panel = barPanels[sid],
+              let raisedFrame = visibleBarFrames[sid] else { return }
+
+        if hidden {
+            installEdgeCatcher(on: screen, style: style, visibleBarFrame: raisedFrame)
+        } else {
             edgeCatcherPanels[sid]?.orderOut(nil)
         }
-        panel.orderFrontRegardless()
+
+        let loweredFrame = WindowSnapService.autoHiddenBarFrame(
+            visibleBarFrame: raisedFrame,
+            screenFrame: screen.frame,
+            position: style.screenPosition,
+            peekVisiblePercentage: style.autoHidePeekVisiblePercentage
+        )
+
+        let targetFrame: NSRect
+        let targetAlpha: CGFloat
+        switch style.animationAutoHide {
+        case .slide:
+            targetFrame = hidden ? loweredFrame : raisedFrame
+            targetAlpha = hidden ? (style.autoHidePeekVisiblePercentage > 0 ? 0.9 : 0.02) : 1.0
+        case .fade:
+            targetFrame = raisedFrame
+            targetAlpha = hidden ? (style.peekWhenAutoHidden ? 0.25 : 0.02) : 1.0
+        case .none:
+            targetFrame = hidden ? loweredFrame : raisedFrame
+            targetAlpha = hidden ? (style.autoHidePeekVisiblePercentage > 0 ? 0.9 : 0.02) : 1.0
+        }
+
+        if !animated || style.animationAutoHide == .none {
+            panel.setFrame(targetFrame, display: true)
+            panel.alphaValue = targetAlpha
+            return
+        }
+
+        let duration = max(0.08, min(0.5, style.animationAutoHideDuration))
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(targetFrame, display: true)
+            panel.animator().alphaValue = targetAlpha
+        }
     }
 
     private func showCollapsedPill(on screen: NSScreen, style: ScreenStyle) {
@@ -280,7 +372,7 @@ public final class BarCoordinator: ObservableObject {
         panel.orderFrontRegardless()
     }
 
-    private func installEdgeCatcher(on screen: NSScreen, style: ScreenStyle) {
+    private func installEdgeCatcher(on screen: NSScreen, style: ScreenStyle, visibleBarFrame: NSRect) {
         let sid = screen.displayIDString
         let panel = edgeCatcherPanels[sid] ?? {
             let p = FloatingBarPanel(contentRect: .zero)
@@ -289,28 +381,82 @@ public final class BarCoordinator: ObservableObject {
             return p
         }()
 
-        let thickness: CGFloat = 6
-        let rect: NSRect
-        switch style.screenPosition {
-        case .bottom:
-            rect = NSRect(x: screen.frame.minX, y: screen.frame.minY, width: screen.frame.width, height: thickness)
-        case .left:
-            rect = NSRect(x: screen.frame.minX, y: screen.frame.minY, width: thickness, height: screen.frame.height)
-        case .right:
-            rect = NSRect(x: screen.frame.maxX - thickness, y: screen.frame.minY, width: thickness, height: screen.frame.height)
-        }
+        let rect = WindowSnapService.edgeTriggerRect(
+            screenFrame: screen.frame,
+            visibleBarFrame: visibleBarFrame,
+            position: style.screenPosition,
+            limitToBar: style.limitAutoHideActivationAreaToBar,
+            thickness: 8
+        )
 
         let triggerView = Color.clear
             .contentShape(Rectangle())
             .onHover { hovering in
                 if hovering {
-                    self.hiddenScreens.remove(sid)
-                    self.rebuildBars()
+                    self.scheduleAutoHideTransition(hidden: false, on: screen, style: style, delay: self.store.state.settings.autoHideShowDelay)
                 }
             }
         panel.contentView = NSHostingView(rootView: triggerView)
         panel.setFrame(rect, display: true)
         panel.orderFrontRegardless()
+    }
+
+    private func handleMouseMovedForAutoHide(at mouseLoc: CGPoint) {
+        for screen in NSScreen.screens {
+            let sid = screen.displayIDString
+            guard !store.state.disabledScreenIDs.contains(sid),
+                  !store.isCollapsed(screenID: sid),
+                  let visibleRect = visibleBarFrames[sid] else { continue }
+
+            let style = store.state.style(for: sid)
+            let triggerRect = WindowSnapService.edgeTriggerRect(
+                screenFrame: screen.frame,
+                visibleBarFrame: visibleRect,
+                position: style.screenPosition,
+                limitToBar: style.limitAutoHideActivationAreaToBar,
+                thickness: 8
+            )
+            let currentlyHidden = hiddenScreens.contains(sid) || manualHiddenScreens.contains(sid)
+
+            if currentlyHidden {
+                if triggerRect.insetBy(dx: -2, dy: -2).contains(mouseLoc) {
+                    scheduleAutoHideTransition(hidden: false, on: screen, style: style, delay: store.state.settings.autoHideShowDelay)
+                }
+            } else if style.autoHideMode == .always {
+                let keepAlive = visibleRect.insetBy(dx: -16, dy: -16).contains(mouseLoc)
+                    || (popoverPanel?.isVisible == true)
+                    || (barUIStates[sid]?.draggingItemID != nil)
+                if keepAlive {
+                    pendingAutoHideTasks[sid]?.cancel()
+                } else {
+                    scheduleAutoHideTransition(hidden: true, on: screen, style: style, delay: store.state.settings.autoHideHideDelay)
+                }
+            }
+        }
+    }
+
+    private func scheduleAutoHideTransition(hidden: Bool, on screen: NSScreen, style: ScreenStyle, delay: Double) {
+        let sid = screen.displayIDString
+        let currentlyHidden = hiddenScreens.contains(sid) || manualHiddenScreens.contains(sid)
+        if hidden == currentlyHidden { return }
+
+        pendingAutoHideTasks[sid]?.cancel()
+        pendingAutoHideTasks[sid] = Task { @MainActor [weak self] in
+            if delay > 0.01 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            guard let self, !Task.isCancelled else { return }
+            if hidden {
+                if self.popoverPanel?.isVisible == true || self.barUIStates[sid]?.draggingItemID != nil {
+                    return
+                }
+                self.hiddenScreens.insert(sid)
+            } else {
+                self.hiddenScreens.remove(sid)
+                self.manualHiddenScreens.remove(sid)
+            }
+            self.applyBarVisibility(hidden: hidden, on: screen, style: style, animated: true)
+        }
     }
 
     private func computeBarFrame(on screen: NSScreen, style: ScreenStyle, fittingSize: NSSize) -> NSRect {
@@ -347,6 +493,7 @@ public final class BarCoordinator: ObservableObject {
     }
 
     private func evaluateOverlapAndAutoHide() {
+        let mouseLoc = NSEvent.mouseLocation
         for screen in NSScreen.screens {
             let sid = screen.displayIDString
             let style = store.state.style(for: sid)
@@ -361,35 +508,60 @@ public final class BarCoordinator: ObservableObject {
                 )
             }
 
+            guard let visibleRect = visibleBarFrames[sid] else { continue }
+            let triggerRect = WindowSnapService.edgeTriggerRect(
+                screenFrame: screen.frame,
+                visibleBarFrame: visibleRect,
+                position: style.screenPosition,
+                limitToBar: style.limitAutoHideActivationAreaToBar,
+                thickness: 8
+            )
+
             switch style.autoHideMode {
             case .disabled:
-                hiddenScreens.remove(sid)
-            case .always:
-                let mouseLoc = NSEvent.mouseLocation
-                if let barRect = barPanels[sid]?.frame, barRect.insetBy(dx: -12, dy: -12).contains(mouseLoc) {
+                if !manualHiddenScreens.contains(sid) && hiddenScreens.contains(sid) {
                     hiddenScreens.remove(sid)
-                } else {
+                    applyBarVisibility(hidden: false, on: screen, style: style, animated: true)
+                }
+            case .always:
+                let keepAlive = visibleRect.insetBy(dx: -16, dy: -16).contains(mouseLoc)
+                    || triggerRect.insetBy(dx: -2, dy: -2).contains(mouseLoc)
+                    || (popoverPanel?.isVisible == true)
+                    || (barUIStates[sid]?.draggingItemID != nil)
+                if keepAlive {
+                    if hiddenScreens.contains(sid) {
+                        hiddenScreens.remove(sid)
+                        applyBarVisibility(hidden: false, on: screen, style: style, animated: true)
+                    }
+                } else if !hiddenScreens.contains(sid) {
                     hiddenScreens.insert(sid)
+                    applyBarVisibility(hidden: true, on: screen, style: style, animated: true)
                 }
             case .overlap:
-                let mouseLoc = NSEvent.mouseLocation
-                if let barRect = barPanels[sid]?.frame {
-                    if barRect.contains(mouseLoc) {
+                let keepAlive = visibleRect.insetBy(dx: -12, dy: -12).contains(mouseLoc)
+                    || triggerRect.insetBy(dx: -2, dy: -2).contains(mouseLoc)
+                    || (popoverPanel?.isVisible == true)
+                    || (barUIStates[sid]?.draggingItemID != nil)
+                if keepAlive {
+                    if hiddenScreens.contains(sid) {
                         hiddenScreens.remove(sid)
-                    } else {
-                        let primaryH = NSScreen.screens.first?.frame.height ?? screen.frame.height
-                        let barCG = CGRect(x: barRect.minX, y: primaryH - barRect.maxY, width: barRect.width, height: barRect.height)
-                        let overlapped = WindowService.shared.windows.contains {
-                            $0.screenID == sid && $0.isOnScreen && $0.bounds.intersects(barCG)
-                        }
-                        if overlapped { hiddenScreens.insert(sid) } else { hiddenScreens.remove(sid) }
+                        applyBarVisibility(hidden: false, on: screen, style: style, animated: true)
+                    }
+                } else {
+                    let primaryH = NSScreen.screens.first?.frame.height ?? screen.frame.height
+                    let barCG = CGRect(x: visibleRect.minX, y: primaryH - visibleRect.maxY, width: visibleRect.width, height: visibleRect.height)
+                    let overlapped = WindowService.shared.windows.contains {
+                        $0.screenID == sid && $0.isOnScreen && $0.bounds.intersects(barCG)
+                    }
+                    if overlapped && !hiddenScreens.contains(sid) {
+                        hiddenScreens.insert(sid)
+                        applyBarVisibility(hidden: true, on: screen, style: style, animated: true)
+                    } else if !overlapped && hiddenScreens.contains(sid) && !manualHiddenScreens.contains(sid) {
+                        hiddenScreens.remove(sid)
+                        applyBarVisibility(hidden: false, on: screen, style: style, animated: true)
                     }
                 }
             }
-        }
-        for (sid, panel) in barPanels {
-            let style = store.state.style(for: sid)
-            panel.alphaValue = hiddenScreens.contains(sid) ? (style.peekWhenAutoHidden ? 0.25 : 0.01) : 1.0
         }
     }
 
@@ -589,9 +761,7 @@ public final class BarCoordinator: ObservableObject {
             let anyExpanded = NSScreen.screens.contains { !store.isCollapsed(screenID: $0.displayIDString) }
             store.setCollapsed(anyExpanded)
         case "bar.toggleVisibility":
-            let sid = NSScreen.main?.displayIDString ?? ""
-            if hiddenScreens.contains(sid) { hiddenScreens.remove(sid) } else { hiddenScreens.insert(sid) }
-            rebuildBars()
+            toggleLowerRaise()
         case "windowSnap.leftHalf":
             WindowSnapService.shared.snapFrontmostWindow(to: .leftHalf)
         case "windowSnap.rightHalf":

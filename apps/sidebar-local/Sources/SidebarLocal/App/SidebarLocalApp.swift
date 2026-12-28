@@ -46,6 +46,8 @@ final class SidebarLocalAppDelegate: NSObject, NSApplicationDelegate {
         item.button?.image = NSImage(systemSymbolName: "dock.rectangle", accessibilityDescription: "SidebarLocal")
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Settings...", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "Lower / Raise Sidebar", action: #selector(toggleLowerRaise), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Toggle Auto-Hide Like Dock", action: #selector(toggleDockAutoHide), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Check & Install Updates Now", action: #selector(checkUpdatesNow), keyEquivalent: "u"))
         menu.addItem(NSMenuItem(title: "Window Switcher", action: #selector(openSwitcher), keyEquivalent: "w"))
         menu.addItem(NSMenuItem.separator())
@@ -59,6 +61,8 @@ final class SidebarLocalAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() { coordinator?.openSettings() }
+    @objc private func toggleLowerRaise() { coordinator?.toggleLowerRaise() }
+    @objc private func toggleDockAutoHide() { coordinator?.toggleAutoHideMode() }
     @objc private func checkUpdatesNow() {
         Task {
             await GitHubReleaseUpdaterService.shared.checkForUpdates(autoInstall: true)

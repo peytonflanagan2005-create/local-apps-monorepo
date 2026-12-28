@@ -252,7 +252,31 @@ public struct SettingsWindowView: View {
                         ForEach(BarWidthMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                     }
                     Picker("Auto-Hide", selection: activeStyleBinding.autoHideMode) {
-                        ForEach(AutoHideMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                        Text("Always Visible").tag(AutoHideMode.disabled)
+                        Text("Auto-Hide Like Dock (Lower & Rise)").tag(AutoHideMode.always)
+                        Text("Hide When Windows Overlap").tag(AutoHideMode.overlap)
+                    }
+                    if activeStyleBinding.autoHideMode.wrappedValue != .disabled {
+                        Picker("Hide Animation", selection: activeStyleBinding.animationAutoHide) {
+                            ForEach(AutoHideAnimation.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                        }
+                        HStack {
+                            Text("Slide Duration: \(String(format: "%.2fs", activeStyleBinding.animationAutoHideDuration.wrappedValue))")
+                            Slider(value: activeStyleBinding.animationAutoHideDuration, in: 0.08...0.5, step: 0.02)
+                        }
+                        HStack {
+                            Text("Rise Delay: \(String(format: "%.2fs", store.state.settings.autoHideShowDelay))")
+                            Slider(value: $store.state.settings.autoHideShowDelay, in: 0.0...0.6, step: 0.02)
+                        }
+                        HStack {
+                            Text("Lower Delay: \(String(format: "%.2fs", store.state.settings.autoHideHideDelay))")
+                            Slider(value: $store.state.settings.autoHideHideDelay, in: 0.1...1.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Peek When Lowered: \(Int(activeStyleBinding.autoHidePeekVisiblePercentage.wrappedValue))%")
+                            Slider(value: activeStyleBinding.autoHidePeekVisiblePercentage, in: 0...25, step: 1)
+                        }
+                        Toggle("Only trigger rise over bar width", isOn: activeStyleBinding.limitAutoHideActivationAreaToBar)
                     }
                     HStack {
                         Text("Icon Size: \(Int(activeStyleBinding.iconSize.wrappedValue)) pt")

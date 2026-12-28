@@ -60,6 +60,7 @@ public struct BarView: View {
     public let onOpenWindowSwitcher: () -> Void
     public let onOpenIconDesigner: (UUID) -> Void
     public let onClearView: (ClearViewAction) -> Void
+    public let onLowerSidebar: () -> Void
 
     private var style: ScreenStyle {
         store.state.style(for: screenID)
@@ -85,7 +86,8 @@ public struct BarView: View {
         onOpenSettings: @escaping () -> Void,
         onOpenWindowSwitcher: @escaping () -> Void,
         onOpenIconDesigner: @escaping (UUID) -> Void,
-        onClearView: @escaping (ClearViewAction) -> Void
+        onClearView: @escaping (ClearViewAction) -> Void,
+        onLowerSidebar: @escaping () -> Void = {}
     ) {
         self.screenID = screenID
         self.store = store
@@ -103,6 +105,7 @@ public struct BarView: View {
         self.onOpenWindowSwitcher = onOpenWindowSwitcher
         self.onOpenIconDesigner = onOpenIconDesigner
         self.onClearView = onClearView
+        self.onLowerSidebar = onLowerSidebar
     }
 
     public var body: some View {
@@ -200,6 +203,20 @@ public struct BarView: View {
                 _ = try? store.importDockFoldersLocal()
             }
             Divider()
+            Menu("Auto-Hide Like Dock") {
+                Button("Always Visible") {
+                    setAutoHideMode(.disabled)
+                }
+                Button("Auto-Hide (Lower & Rise)") {
+                    setAutoHideMode(.always)
+                }
+                Button("Hide When Windows Overlap") {
+                    setAutoHideMode(.overlap)
+                }
+            }
+            Button("Lower Sidebar Now") {
+                onLowerSidebar()
+            }
             Button(store.isCollapsed(screenID: screenID) ? "Expand Sidebar" : "Collapse Sidebar") {
                 store.setCollapsed(!store.isCollapsed(screenID: screenID), screenID: screenID)
             }
@@ -1103,5 +1120,16 @@ private extension BarView {
                 return
             }
         }
+    }
+
+    func setAutoHideMode(_ mode: AutoHideMode) {
+        if store.state.settings.individualStylingPerScreen {
+            var s = store.state.style(for: screenID)
+            s.autoHideMode = mode
+            store.state.screenStyles[screenID] = s
+        } else {
+            store.state.sharedStyle.autoHideMode = mode
+        }
+        store.persistState()
     }
 }
