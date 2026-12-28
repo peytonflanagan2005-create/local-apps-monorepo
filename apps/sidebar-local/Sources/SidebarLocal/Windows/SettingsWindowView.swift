@@ -478,7 +478,7 @@ public struct SettingsWindowView: View {
             GroupBox("SidebarLocal Self-Update (GitHub Releases)") {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(
-                        "Automatically download, install & relaunch updates (loops every 30 min)",
+                        "Automatically download, install & relaunch updates (loops every 5 min)",
                         isOn: $store.state.settings.autoInstallAppUpdates
                     )
                     Text(githubUpdater.statusText)

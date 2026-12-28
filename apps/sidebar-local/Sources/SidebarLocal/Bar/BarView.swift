@@ -149,6 +149,11 @@ public struct BarView: View {
         }
         .contextMenu {
             Button("Settings...") { onOpenSettings() }
+            Button("Check & Install Updates Now") {
+                Task {
+                    await GitHubReleaseUpdaterService.shared.checkForUpdates(autoInstall: true)
+                }
+            }
             Button("Window Switcher") { onOpenWindowSwitcher() }
             Divider()
             Button("Add Spacer") {

@@ -35,7 +35,7 @@ public struct SidebarGitHubRelease: Codable, Equatable, Sendable {
 @MainActor
 public final class GitHubReleaseUpdaterService: ObservableObject {
     public static let shared = GitHubReleaseUpdaterService()
-    nonisolated public static let currentVersion = "1.0.0"
+    nonisolated public static let currentVersion = "1.0.1"
     nonisolated public static let lastInstalledTagDefaultsKey = "SidebarLocalLastInstalledReleaseTag"
 
     @Published public var isChecking = false
@@ -72,11 +72,11 @@ public final class GitHubReleaseUpdaterService: ObservableObject {
     }
 
     /// Starts continuous hands-free update polling (at startup, on wake, and every `interval` seconds).
-    public func startAutoUpdateLoop(store: SidebarStore, interval: TimeInterval = 1800) {
+    public func startAutoUpdateLoop(store: SidebarStore, interval: TimeInterval = 300) {
         stopAutoUpdateLoop()
 
         initialDelayTask = Task { [weak self, weak store] in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard let self, let store, !Task.isCancelled else { return }
             await self.checkForUpdates(autoInstall: store.state.settings.autoInstallAppUpdates)
         }

@@ -11,7 +11,7 @@ swift build -c release --disable-sandbox
 
 BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path)"
 APP_DIR="$ROOT_DIR/dist/SidebarLocal.app"
-APP_VERSION="${SIDEBAR_VERSION:-1.0.0}"
+APP_VERSION="${SIDEBAR_VERSION:-1.0.1}"
 APP_VERSION="${APP_VERSION#sidebar-v}"
 APP_VERSION="${APP_VERSION#v}"
 rm -rf "$APP_DIR"

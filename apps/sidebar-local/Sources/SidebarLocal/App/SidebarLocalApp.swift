@@ -34,6 +34,8 @@ final class SidebarLocalAppDelegate: NSObject, NSApplicationDelegate {
                 coordinator?.openSettings()
             } else if url.host == "switcher" {
                 coordinator?.toggleWindowSwitcher()
+            } else if url.host == "update" {
+                checkUpdatesNow()
             }
         }
     }
@@ -44,6 +46,7 @@ final class SidebarLocalAppDelegate: NSObject, NSApplicationDelegate {
         item.button?.image = NSImage(systemSymbolName: "dock.rectangle", accessibilityDescription: "SidebarLocal")
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Settings...", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "Check & Install Updates Now", action: #selector(checkUpdatesNow), keyEquivalent: "u"))
         menu.addItem(NSMenuItem(title: "Window Switcher", action: #selector(openSwitcher), keyEquivalent: "w"))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Snap Left Half", action: #selector(snapLeft), keyEquivalent: ""))
@@ -56,6 +59,11 @@ final class SidebarLocalAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() { coordinator?.openSettings() }
+    @objc private func checkUpdatesNow() {
+        Task {
+            await GitHubReleaseUpdaterService.shared.checkForUpdates(autoInstall: true)
+        }
+    }
     @objc private func openSwitcher() { coordinator?.toggleWindowSwitcher() }
     @objc private func snapLeft() { WindowSnapService.shared.snapFrontmostWindow(to: .leftHalf) }
     @objc private func snapRight() { WindowSnapService.shared.snapFrontmostWindow(to: .rightHalf) }
