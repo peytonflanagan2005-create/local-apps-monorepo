@@ -260,13 +260,58 @@ public struct SettingsWindowView: View {
                 .padding(8)
             }
 
-            GroupBox("Weather Location") {
-                HStack {
-                    TextField("Manual city (leave blank for current location)", text: activeStyleBinding.weatherManualLocation)
-                        .textFieldStyle(.roundedBorder)
-                    Toggle("°F", isOn: activeStyleBinding.weatherUseFahrenheit)
-                    Button("Refresh") {
-                        WeatherService.shared.refresh(manualCity: activeStyleBinding.weatherManualLocation.wrappedValue)
+            GroupBox("Weather & Dreadcast CLI") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Picker("Provider", selection: activeStyleBinding.weatherProvider) {
+                            Text("Auto (Dreadcast + fallback)").tag(WeatherProviderPreference.auto)
+                            Text("Dreadcast CLI").tag(WeatherProviderPreference.dreadcast)
+                            Text("Open-Meteo").tag(WeatherProviderPreference.openMeteo)
+                        }
+                        if WeatherService.shared.isDreadcastInstalled {
+                            Button("Open Dreadcast") {
+                                WeatherService.shared.openDreadcastApp()
+                            }
+                        }
+                    }
+                    HStack {
+                        TextField("Manual city (leave blank for current / Dreadcast)", text: activeStyleBinding.weatherManualLocation)
+                            .textFieldStyle(.roundedBorder)
+                        Toggle("°F", isOn: activeStyleBinding.weatherUseFahrenheit)
+                        Button("Refresh") {
+                            WeatherService.shared.refresh(
+                                manualCity: activeStyleBinding.weatherManualLocation.wrappedValue,
+                                provider: activeStyleBinding.weatherProvider.wrappedValue
+                            )
+                        }
+                    }
+                    if let note = WeatherService.shared.dreadcastStatusNote {
+                        Text("Dreadcast: \(note)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(8)
+            }
+
+            GroupBox("Widget Stack") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Compact stack icon mode", isOn: activeStyleBinding.widgetStackIconMode)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], alignment: .leading, spacing: 6) {
+                        ForEach(WidgetKind.allCases.filter(\.isWidgetStackEligible), id: \.self) { wk in
+                            Toggle(wk.rawValue.capitalized, isOn: Binding(
+                                get: { activeStyleBinding.widgetStackWidgets.wrappedValue.contains(wk) },
+                                set: { enabled in
+                                    var list = activeStyleBinding.widgetStackWidgets.wrappedValue
+                                    if enabled {
+                                        if !list.contains(wk) { list.append(wk) }
+                                    } else {
+                                        list.removeAll { $0 == wk }
+                                    }
+                                    activeStyleBinding.widgetStackWidgets.wrappedValue = list
+                                }
+                            ))
+                        }
                     }
                 }
                 .padding(8)
@@ -312,6 +357,7 @@ public struct SettingsWindowView: View {
                     Toggle("Enable window snapping", isOn: $store.state.settings.windowSnapEnabled)
                     Toggle("Quadrant (corner) snapping", isOn: $store.state.settings.windowSnapQuadrantSnappingEnabled)
                     Toggle("Show snap layouts while dragging", isOn: $store.state.settings.windowSnapShowLayoutsWhileDragging)
+                    Toggle("Double-click title bar to maximize/restore", isOn: $store.state.settings.windowSnapTitleBarDoubleClickMaximize)
                     Toggle("Enable Window Switcher", isOn: $store.state.settings.windowSwitcherEnabled)
                 }
                 .padding(8)

@@ -218,6 +218,12 @@ public enum WidgetKind: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum WeatherProviderPreference: String, Codable, CaseIterable, Sendable {
+    case auto
+    case dreadcast
+    case openMeteo
+}
+
 public enum WidgetPlacementMode: String, Codable, CaseIterable, Sendable {
     case bar
     case widgetStackFull
@@ -497,6 +503,7 @@ public struct ScreenStyle: Codable, Equatable, Sendable {
     public var showWeather: Bool
     public var weatherManualLocation: String
     public var weatherUseFahrenheit: Bool
+    public var weatherProvider: WeatherProviderPreference
     public var showVolumeControl: Bool
     public var showBrightnessControl: Bool
     public var showMicrophoneControl: Bool
@@ -560,6 +567,7 @@ public struct ScreenStyle: Codable, Equatable, Sendable {
         showWeather: Bool = true,
         weatherManualLocation: String = "",
         weatherUseFahrenheit: Bool = false,
+        weatherProvider: WeatherProviderPreference = .auto,
         showVolumeControl: Bool = true,
         showBrightnessControl: Bool = false,
         showMicrophoneControl: Bool = false,
@@ -622,6 +630,7 @@ public struct ScreenStyle: Codable, Equatable, Sendable {
         self.showWeather = showWeather
         self.weatherManualLocation = weatherManualLocation
         self.weatherUseFahrenheit = weatherUseFahrenheit
+        self.weatherProvider = weatherProvider
         self.showVolumeControl = showVolumeControl
         self.showBrightnessControl = showBrightnessControl
         self.showMicrophoneControl = showMicrophoneControl
@@ -681,6 +690,73 @@ public struct ScreenStyle: Codable, Equatable, Sendable {
             s.animationIconHoverStyle = .scale
             return s
         }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ScreenStyle()
+        screenPosition = try c.decodeIfPresent(ScreenPosition.self, forKey: .screenPosition) ?? d.screenPosition
+        barAlignment = try c.decodeIfPresent(BarAlignment.self, forKey: .barAlignment) ?? d.barAlignment
+        barWidthMode = try c.decodeIfPresent(BarWidthMode.self, forKey: .barWidthMode) ?? d.barWidthMode
+        barWidth = try c.decodeIfPresent(Double.self, forKey: .barWidth) ?? d.barWidth
+        applicationDisplayStyle = try c.decodeIfPresent(ApplicationDisplayStyle.self, forKey: .applicationDisplayStyle) ?? d.applicationDisplayStyle
+        alwaysUseMacOSStyleForLeftAndRightArea = try c.decodeIfPresent(Bool.self, forKey: .alwaysUseMacOSStyleForLeftAndRightArea) ?? d.alwaysUseMacOSStyleForLeftAndRightArea
+        iconSize = try c.decodeIfPresent(Double.self, forKey: .iconSize) ?? d.iconSize
+        minimumIconSize = try c.decodeIfPresent(Double.self, forKey: .minimumIconSize) ?? d.minimumIconSize
+        dynamicIconSizeEnabled = try c.decodeIfPresent(Bool.self, forKey: .dynamicIconSizeEnabled) ?? d.dynamicIconSizeEnabled
+        iconMargin = try c.decodeIfPresent(Double.self, forKey: .iconMargin) ?? d.iconMargin
+        applicationIconSpacing = try c.decodeIfPresent(Double.self, forKey: .applicationIconSpacing) ?? d.applicationIconSpacing
+        cornerRadiusTop = try c.decodeIfPresent(Double.self, forKey: .cornerRadiusTop) ?? d.cornerRadiusTop
+        screenSideOffset = try c.decodeIfPresent(Double.self, forKey: .screenSideOffset) ?? d.screenSideOffset
+        backgroundMaterial = try c.decodeIfPresent(BackgroundMaterial.self, forKey: .backgroundMaterial) ?? d.backgroundMaterial
+        backgroundColorHex = try c.decodeIfPresent(String.self, forKey: .backgroundColorHex) ?? d.backgroundColorHex
+        backgroundBlurringRadius = try c.decodeIfPresent(Double.self, forKey: .backgroundBlurringRadius) ?? d.backgroundBlurringRadius
+        foregroundColorHex = try c.decodeIfPresent(String.self, forKey: .foregroundColorHex) ?? d.foregroundColorHex
+        textForegroundColorHex = try c.decodeIfPresent(String.self, forKey: .textForegroundColorHex) ?? d.textForegroundColorHex
+        colorScheme = try c.decodeIfPresent(BarColorScheme.self, forKey: .colorScheme) ?? d.colorScheme
+        enableInsideStroke = try c.decodeIfPresent(Bool.self, forKey: .enableInsideStroke) ?? d.enableInsideStroke
+        insideStrokeColorHex = try c.decodeIfPresent(String.self, forKey: .insideStrokeColorHex) ?? d.insideStrokeColorHex
+        runningIndicatorShape = try c.decodeIfPresent(RunningIndicatorShape.self, forKey: .runningIndicatorShape) ?? d.runningIndicatorShape
+        runningIndicatorSize = try c.decodeIfPresent(Double.self, forKey: .runningIndicatorSize) ?? d.runningIndicatorSize
+        runningIndicatorSpacing = try c.decodeIfPresent(Double.self, forKey: .runningIndicatorSpacing) ?? d.runningIndicatorSpacing
+        runningIndicatorColorHex = try c.decodeIfPresent(String.self, forKey: .runningIndicatorColorHex) ?? d.runningIndicatorColorHex
+        notificationBadgeSize = try c.decodeIfPresent(Double.self, forKey: .notificationBadgeSize) ?? d.notificationBadgeSize
+        notificationTextSize = try c.decodeIfPresent(Double.self, forKey: .notificationTextSize) ?? d.notificationTextSize
+        autoHideMode = try c.decodeIfPresent(AutoHideMode.self, forKey: .autoHideMode) ?? d.autoHideMode
+        autoHidePeekVisiblePercentage = try c.decodeIfPresent(Double.self, forKey: .autoHidePeekVisiblePercentage) ?? d.autoHidePeekVisiblePercentage
+        peekWhenAutoHidden = try c.decodeIfPresent(Bool.self, forKey: .peekWhenAutoHidden) ?? d.peekWhenAutoHidden
+        limitAutoHideActivationAreaToBar = try c.decodeIfPresent(Bool.self, forKey: .limitAutoHideActivationAreaToBar) ?? d.limitAutoHideActivationAreaToBar
+        animationAutoHide = try c.decodeIfPresent(AutoHideAnimation.self, forKey: .animationAutoHide) ?? d.animationAutoHide
+        animationAutoHideDuration = try c.decodeIfPresent(Double.self, forKey: .animationAutoHideDuration) ?? d.animationAutoHideDuration
+        showSidebarInFullscreenWithCursor = try c.decodeIfPresent(Bool.self, forKey: .showSidebarInFullscreenWithCursor) ?? d.showSidebarInFullscreenWithCursor
+        animationIconHoverStyle = try c.decodeIfPresent(IconHoverStyle.self, forKey: .animationIconHoverStyle) ?? d.animationIconHoverStyle
+        animationIconHoverSizeScale = try c.decodeIfPresent(Double.self, forKey: .animationIconHoverSizeScale) ?? d.animationIconHoverSizeScale
+        animationIconHoverDuration = try c.decodeIfPresent(Double.self, forKey: .animationIconHoverDuration) ?? d.animationIconHoverDuration
+        previewLayout = try c.decodeIfPresent(PreviewLayout.self, forKey: .previewLayout) ?? d.previewLayout
+        previewWindowHeight = try c.decodeIfPresent(Double.self, forKey: .previewWindowHeight) ?? d.previewWindowHeight
+        folderPeekActivateOnHover = try c.decodeIfPresent(Bool.self, forKey: .folderPeekActivateOnHover) ?? d.folderPeekActivateOnHover
+        enableClearView = try c.decodeIfPresent(Bool.self, forKey: .enableClearView) ?? d.enableClearView
+        clearViewDisplayMode = try c.decodeIfPresent(ClearViewDisplayMode.self, forKey: .clearViewDisplayMode) ?? d.clearViewDisplayMode
+        clearViewAction = try c.decodeIfPresent(ClearViewAction.self, forKey: .clearViewAction) ?? d.clearViewAction
+        showLogo = try c.decodeIfPresent(Bool.self, forKey: .showLogo) ?? d.showLogo
+        showDateAndTime = try c.decodeIfPresent(Bool.self, forKey: .showDateAndTime) ?? d.showDateAndTime
+        use24hTimeFormat = try c.decodeIfPresent(Bool.self, forKey: .use24hTimeFormat) ?? d.use24hTimeFormat
+        showSeconds = try c.decodeIfPresent(Bool.self, forKey: .showSeconds) ?? d.showSeconds
+        showBattery = try c.decodeIfPresent(Bool.self, forKey: .showBattery) ?? d.showBattery
+        showWeather = try c.decodeIfPresent(Bool.self, forKey: .showWeather) ?? d.showWeather
+        weatherManualLocation = try c.decodeIfPresent(String.self, forKey: .weatherManualLocation) ?? d.weatherManualLocation
+        weatherUseFahrenheit = try c.decodeIfPresent(Bool.self, forKey: .weatherUseFahrenheit) ?? d.weatherUseFahrenheit
+        weatherProvider = try c.decodeIfPresent(WeatherProviderPreference.self, forKey: .weatherProvider) ?? d.weatherProvider
+        showVolumeControl = try c.decodeIfPresent(Bool.self, forKey: .showVolumeControl) ?? d.showVolumeControl
+        showBrightnessControl = try c.decodeIfPresent(Bool.self, forKey: .showBrightnessControl) ?? d.showBrightnessControl
+        showMicrophoneControl = try c.decodeIfPresent(Bool.self, forKey: .showMicrophoneControl) ?? d.showMicrophoneControl
+        showTrashFolder = try c.decodeIfPresent(Bool.self, forKey: .showTrashFolder) ?? d.showTrashFolder
+        showCollapseToggle = try c.decodeIfPresent(Bool.self, forKey: .showCollapseToggle) ?? d.showCollapseToggle
+        showWindowSwitcherButton = try c.decodeIfPresent(Bool.self, forKey: .showWindowSwitcherButton) ?? d.showWindowSwitcherButton
+        showCalendarButton = try c.decodeIfPresent(Bool.self, forKey: .showCalendarButton) ?? d.showCalendarButton
+        sidebarSystemControls = try c.decodeIfPresent([WidgetKind].self, forKey: .sidebarSystemControls) ?? d.sidebarSystemControls
+        widgetStackWidgets = try c.decodeIfPresent([WidgetKind].self, forKey: .widgetStackWidgets) ?? d.widgetStackWidgets
+        widgetStackIconMode = try c.decodeIfPresent(Bool.self, forKey: .widgetStackIconMode) ?? d.widgetStackIconMode
     }
 }
 

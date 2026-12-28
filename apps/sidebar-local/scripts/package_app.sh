@@ -25,6 +25,7 @@ printf "APPL????" > "$APP_DIR/Contents/PkgInfo"
 
 echo "Generating AppIcon.icns..."
 swift "$ROOT_DIR/scripts/generate_app_icon.swift" "$APP_DIR/Contents/Resources/AppIcon.icns"
+cp "$ROOT_DIR/Sources/SidebarLocal/Resources/SidebarLocal.sdef" "$APP_DIR/Contents/Resources/SidebarLocal.sdef"
 
 cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -70,6 +71,10 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
   <true/>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSAppleScriptEnabled</key>
+  <true/>
+  <key>OSAScriptingDefinition</key>
+  <string>SidebarLocal.sdef</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>SidebarLocal uses Apple Events to control media players and system appearance.</string>
   <key>NSCalendarsUsageDescription</key>

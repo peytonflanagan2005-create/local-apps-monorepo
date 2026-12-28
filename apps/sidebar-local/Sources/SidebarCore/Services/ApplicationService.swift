@@ -30,6 +30,8 @@ public final class ApplicationService: ObservableObject {
     @Published public private(set) var runningApps: [RunningAppInfo] = []
     @Published public private(set) var installedApps: [InstalledApplication] = []
     @Published public private(set) var frontmostPID: pid_t = 0
+    @Published public private(set) var recentlyUsedBundleIDs: [String] = []
+    @Published public private(set) var recentlyClosedApps: [RunningAppInfo] = []
 
     private var iconCache: [String: NSImage] = [:]
     private var observers: [NSObjectProtocol] = []
@@ -51,9 +53,42 @@ public final class ApplicationService: ObservableObject {
             NSWorkspace.didUnhideApplicationNotification
         ]
         for name in names {
-            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let bid = app?.bundleIdentifier
+                let appName = app?.localizedName ?? app?.bundleURL?.deletingPathExtension().lastPathComponent
+                let url = app?.bundleURL
+                let pid = app?.processIdentifier ?? 0
+                let launchDate = app?.launchDate
                 Task { @MainActor in
-                    self?.refreshRunningApps()
+                    guard let self else { return }
+                    if name == NSWorkspace.didActivateApplicationNotification, let bid {
+                        self.recentlyUsedBundleIDs.removeAll { $0 == bid }
+                        self.recentlyUsedBundleIDs.insert(bid, at: 0)
+                        if self.recentlyUsedBundleIDs.count > 16 {
+                            self.recentlyUsedBundleIDs.removeLast(self.recentlyUsedBundleIDs.count - 16)
+                        }
+                    } else if name == NSWorkspace.didTerminateApplicationNotification,
+                              let bid,
+                              let appName {
+                        let closed = RunningAppInfo(
+                            pid: pid,
+                            bundleIdentifier: bid,
+                            localizedName: appName,
+                            bundleURL: url,
+                            launchDate: launchDate,
+                            isActive: false,
+                            isHidden: false,
+                            isFinishedLaunching: true,
+                            badgeText: nil
+                        )
+                        self.recentlyClosedApps.removeAll { $0.bundleIdentifier == bid }
+                        self.recentlyClosedApps.insert(closed, at: 0)
+                        if self.recentlyClosedApps.count > 12 {
+                            self.recentlyClosedApps.removeLast(self.recentlyClosedApps.count - 12)
+                        }
+                    }
+                    self.refreshRunningApps()
                 }
             }
             observers.append(token)

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="SidebarLocal Terminology">
+    <suite name="Sidebar Suite" code="Sdbr" description="Inspect displays and query or update SidebarLocal settings.">
+        <command name="list screens" code="SdbrLsSc" description="List connected displays as JSON for scripting">
+            <cocoa class="ListScreensScriptCommand"/>
+            <result type="text" description="JSON array of screen objects"/>
+        </command>
+        <command name="search settings" code="SdbrSrSt" description="Search SidebarLocal setting keys by query">
+            <cocoa class="SearchSettingsScriptCommand"/>
+            <direct-parameter type="text" optional="yes" description="Search query string"/>
+            <parameter name="in" code="Sctg" type="text" optional="yes" description="Optional category filter">
+                <cocoa key="category"/>
+            </parameter>
+            <result type="text" description="JSON list of matching setting descriptors"/>
+        </command>
+        <command name="describe setting" code="SdbrDsSt" description="Describe a single SidebarLocal setting key">
+            <cocoa class="DescribeSettingScriptCommand"/>
+            <direct-parameter type="text" description="Setting key path"/>
+            <result type="text" description="JSON descriptor for the setting"/>
+        </command>
+        <command name="setting value" code="SdbrGtVl" description="Read a SidebarLocal setting value as JSON">
+            <cocoa class="GetSettingScriptCommand"/>
+            <direct-parameter type="text" description="Setting key path"/>
+            <parameter name="screen" code="Sscr" type="text" optional="yes" description="Optional screen ID">
+                <cocoa key="screen"/>
+            </parameter>
+            <result type="text" description="JSON object containing key, type, and current value"/>
+        </command>
+        <command name="change setting" code="SdbrStVl" description="Update a SidebarLocal setting value">
+            <cocoa class="ChangeSettingScriptCommand"/>
+            <direct-parameter type="text" description="Setting key path"/>
+            <parameter name="to" code="Sval" type="text" description="New JSON or scalar value">
+                <cocoa key="to"/>
+            </parameter>
+            <parameter name="screen" code="Sscr" type="text" optional="yes" description="Optional screen ID">
+                <cocoa key="screen"/>
+            </parameter>
+            <result type="text" description="JSON result of the change"/>
+        </command>
+        <command name="show setting" code="SdbrShSt" description="Open SidebarLocal Settings window">
+            <cocoa class="ShowSettingScriptCommand"/>
+            <direct-parameter type="text" optional="yes" description="Optional setting key path"/>
+            <result type="text" description="JSON confirmation"/>
+        </command>
+        <command name="undo last settings change" code="SdbrUndo" description="Undo the most recent scripted setting change">
+            <cocoa class="UndoSettingScriptCommand"/>
+            <result type="text" description="JSON result"/>
+        </command>
+        <command name="handle mcp message" code="SdbrMCPm" description="Process a JSON-RPC 2.0 MCP message directly">
+            <cocoa class="HandleMCPMessageScriptCommand"/>
+            <direct-parameter type="text" description="Raw JSON-RPC request string"/>
+            <result type="text" description="Raw JSON-RPC response string"/>
+        </command>
+    </suite>
+</dictionary>

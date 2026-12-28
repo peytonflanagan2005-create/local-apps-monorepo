@@ -306,3 +306,127 @@ private func makeTempDir() throws -> URL {
     let matched = GitHubReleaseUpdaterService.selectMatchingRelease(from: releases, tagPrefix: "sidebar-v")
     #expect(matched?.tagName == "sidebar-v1.0.1")
 }
+
+@Test func dreadcastWeatherParserHandlesJSONForecastAndStatusLine() throws {
+    let statusJSON = """
+    {
+      "location": { "name": "Naples, FL" },
+      "conditions": {
+        "temperature": 77,
+        "temperature_unit": "F",
+        "feelsLike": 80,
+        "humidity": 68,
+        "windSpeed": 10,
+        "wind_speed_unit": "mph",
+        "condition": "Partly Cloudy"
+      }
+    }
+    """.data(using: .utf8)
+    let forecastJSON = """
+    {
+      "temperature_unit": "F",
+      "hourly": [
+        { "time": "2026-12-28T15:00", "temperature": 79, "condition": "Clear", "precipitationProbability": 10 }
+      ],
+      "daily": [
+        { "day": "Today", "temperatureMax": 82, "temperatureMin": 64, "condition": "Mostly Clear" }
+      ]
+    }
+    """.data(using: .utf8)
+    let eventsJSON = """
+    {
+      "alerts": [
+        { "headline": "Small Craft Advisory issued by NWS" }
+      ]
+    }
+    """.data(using: .utf8)
+
+    let res = DreadcastWeatherParser.parse(statusData: statusJSON, forecastData: forecastJSON, eventsData: eventsJSON)
+    guard case .success(let snap) = res else {
+        Issue.record("Expected Dreadcast parse success")
+        return
+    }
+    #expect(snap.sourceName == "Dreadcast")
+    #expect(snap.locationName == "Naples, FL")
+    #expect(abs(snap.temperatureCelsius - 25.0) < 0.2)
+    #expect(snap.humidityPercent == 68)
+    #expect(abs(snap.windKmh - 16.09) < 0.3)
+    #expect(snap.activeAlertCount == 1)
+    #expect(snap.primaryAlertHeadline == "Small Craft Advisory issued by NWS")
+    #expect(snap.hourlyForecast.count == 1)
+    #expect(snap.hourlyForecast.first?.label == "15:00")
+    #expect(snap.dailyForecast.count == 1)
+
+    let lineRes = DreadcastWeatherParser.parse(statusData: nil, statusLine: "68°F Clear · Miami")
+    guard case .success(let lineSnap) = lineRes else {
+        Issue.record("Expected status line parse success")
+        return
+    }
+    #expect(lineSnap.locationName == "Miami")
+    #expect(abs(lineSnap.temperatureCelsius - 20.0) < 0.2)
+
+    let errData = "{\"error\":{\"code\":\"unavailable\",\"message\":\"Dreadcast didn't start.\"}}".data(using: .utf8)
+    let errRes = DreadcastWeatherParser.parse(statusData: errData)
+    guard case .failure(let err) = errRes else {
+        Issue.record("Expected failure for Dreadcast unavailable payload")
+        return
+    }
+    #expect(err == .cliError(code: "unavailable", message: "Dreadcast didn't start."))
+}
+
+@Test func dockTileHelperProtocolParsesEvents() {
+    #expect(DockTileHelperProtocol.parseEventLine("{\"event\":\"READY\"}") == .ready)
+    let sample = Data([1, 2, 3]).base64EncodedString()
+    if case .frame(let badge, let data)? = DockTileHelperProtocol.parseEventLine("{\"event\":\"onFrame\",\"badge\":\"4\",\"pngBase64\":\"\(sample)\"}") {
+        #expect(badge == "4")
+        #expect(data == Data([1, 2, 3]))
+    } else {
+        Issue.record("Expected onFrame parsed event")
+    }
+    #expect(DockTileHelperProtocol.parseEventLine("{\"event\":\"onClear\",\"badge\":\"\"}") == .clear(badge: nil))
+}
+
+@Test func appContextParserParsesTabsAndNotes() {
+    let rawTabs = "1\u{1F}2\u{1F}Docs\u{1F}https://example.com\n"
+    let tabs = AppContextParser.parseDelimitedItems(rawTabs, kind: .browserTab, bundleID: "com.apple.Safari")
+    #expect(tabs.count == 1)
+    #expect(tabs[0].windowIndex == 1)
+    #expect(tabs[0].tabIndex == 2)
+    #expect(tabs[0].title == "Docs")
+    #expect(tabs[0].subtitle == "https://example.com")
+
+    let rawNotes = "Todo List\u{1F}Notes\u{1F}x-coredata://note-1\n"
+    let notes = AppContextParser.parseDelimitedItems(rawNotes, kind: .note, bundleID: "com.apple.Notes")
+    #expect(notes.count == 1)
+    #expect(notes[0].targetID == "x-coredata://note-1")
+}
+
+@Test func smartStackResolvesDynamicAppsAndTitleBarGeometry() throws {
+    let mail = RunningAppInfo(pid: 10, bundleIdentifier: "com.apple.mail", localizedName: "Mail", bundleURL: nil, launchDate: nil, isActive: false, isHidden: false, isFinishedLaunching: true, badgeText: "3")
+    let safari = RunningAppInfo(pid: 11, bundleIdentifier: "com.apple.Safari", localizedName: "Safari", bundleURL: nil, launchDate: nil, isActive: true, isHidden: false, isFinishedLaunching: true, badgeText: nil)
+    let notes = RunningAppInfo(pid: 12, bundleIdentifier: "com.apple.Notes", localizedName: "Notes", bundleURL: nil, launchDate: nil, isActive: false, isHidden: false, isFinishedLaunching: true, badgeText: nil)
+
+    let minWin = WindowInfo(windowID: 1, pid: 11, bundleIdentifier: "com.apple.Safari", ownerName: "Safari", title: "Tab", bounds: CGRect(x: 0, y: 0, width: 600, height: 400), screenID: "1", isMinimized: true, isFullscreen: false, isOnScreen: false, spaceID: 1, spaceOrdinal: 1)
+    let visWin = WindowInfo(windowID: 2, pid: 10, bundleIdentifier: "com.apple.mail", ownerName: "Mail", title: "Inbox", bounds: CGRect(x: 100, y: 100, width: 700, height: 500), screenID: "1", isMinimized: false, isFullscreen: false, isOnScreen: true, spaceID: 1, spaceOrdinal: 1)
+
+    let attn = BarItemResolver.smartStackApps(for: .needsAttention, runningApps: [mail, safari, notes], windows: [minWin, visWin])
+    #expect(attn.map(\.localizedName) == ["Mail"])
+
+    let minimized = BarItemResolver.smartStackApps(for: .minimized, runningApps: [mail, safari, notes], windows: [minWin, visWin])
+    #expect(minimized.map(\.localizedName) == ["Safari"])
+
+    let noWin = BarItemResolver.smartStackApps(for: .withoutWindows, runningApps: [mail, safari, notes], windows: [minWin, visWin])
+    #expect(Set(noWin.map(\.localizedName)) == Set(["Safari", "Notes"]))
+
+    #expect(TitleBarDoubleClickService.isPointInTitleBar(CGPoint(x: 250, y: 115), windowBounds: visWin.bounds) == true)
+    #expect(TitleBarDoubleClickService.isPointInTitleBar(CGPoint(x: 120, y: 115), windowBounds: visWin.bounds) == false) // traffic lights zone
+    #expect(TitleBarDoubleClickService.isPointInTitleBar(CGPoint(x: 250, y: 250), windowBounds: visWin.bounds) == false) // body
+
+    // Backward-compatible ScreenStyle decoding when weatherProvider is omitted
+    let legacyData = try JSONEncoder().encode(ScreenStyle())
+    var obj = try JSONSerialization.jsonObject(with: legacyData) as! [String: Any]
+    obj.removeValue(forKey: "weatherProvider")
+    let stripped = try JSONSerialization.data(withJSONObject: obj)
+    let decoded = try JSONDecoder().decode(ScreenStyle.self, from: stripped)
+    #expect(decoded.weatherProvider == .auto)
+}

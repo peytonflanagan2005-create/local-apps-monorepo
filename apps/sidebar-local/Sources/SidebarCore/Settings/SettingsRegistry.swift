@@ -408,6 +408,8 @@ public final class SettingsRegistry: @unchecked Sendable {
         addStyleBool("style.use24hTimeFormat", title: "24-hour clock", summary: "Use 24-hour time formatting.", whereInSettings: "Settings → Style → Date & Time", keyPath: \.use24hTimeFormat)
         addStyleBool("style.showBattery", title: "Show battery widget", summary: "Display battery charge status in the bar.", whereInSettings: "Settings → Style → Widgets", keyPath: \.showBattery)
         addStyleBool("style.showWeather", title: "Show weather widget", summary: "Display current weather conditions in the bar.", whereInSettings: "Settings → Style → Widgets", keyPath: \.showWeather)
+        addStyleEnum("style.weatherProvider", title: "Weather provider", summary: "Weather source: Dreadcast CLI, Open-Meteo, or Auto.", whereInSettings: "Settings → Style → Widgets", keyPath: \.weatherProvider)
+        addStyleBool("style.widgetStackIconMode", title: "Compact Widget Stack icon mode", summary: "Collapse Widget Stack items into a compact stack icon button.", whereInSettings: "Settings → Style → Widgets", keyPath: \.widgetStackIconMode)
         addStyleBool("style.showVolumeControl", title: "Show volume control", summary: "Display audio volume control in the bar.", whereInSettings: "Settings → Style → Widgets", keyPath: \.showVolumeControl)
         addStyleBool("style.showBrightnessControl", title: "Show brightness control", summary: "Display screen brightness control in the bar.", whereInSettings: "Settings → Style → Widgets", keyPath: \.showBrightnessControl)
         addStyleBool("style.showMicrophoneControl", title: "Show microphone control", summary: "Display microphone mute/level control in the bar.", whereInSettings: "Settings → Style → Widgets", keyPath: \.showMicrophoneControl)

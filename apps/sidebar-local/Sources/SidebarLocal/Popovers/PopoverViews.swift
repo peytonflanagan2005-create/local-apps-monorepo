@@ -13,6 +13,7 @@ public final class PopoverViewModel: ObservableObject {
     @Published public var startMenuSearch: String = ""
     @Published public var calendarQuickTitle: String = ""
     @Published public var calendarQuickDate: Date = Date().addingTimeInterval(3600)
+    @Published public var contextItems: [AppContextItem] = []
 
     public init() {}
 }
@@ -97,6 +98,15 @@ public struct PopoverHostView: View {
                 SystemControlsPopoverView(controlsService: controlsService)
             case .multimedia:
                 MultimediaPopoverView(mediaService: mediaService)
+            case .widgetStack:
+                WidgetStackPopoverView(
+                    widgets: store.state.sharedStyle.widgetStackWidgets,
+                    weatherService: weatherService,
+                    batteryService: batteryService,
+                    controlsService: controlsService,
+                    style: store.state.sharedStyle,
+                    onSwitchPopover: onSwitchPopover
+                )
             }
         }
         .padding(14)
@@ -128,12 +138,12 @@ struct ApplicationPreviewPopoverView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if windows.isEmpty {
+            if windows.isEmpty && viewModel.contextItems.isEmpty {
                 Text("No open windows")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 12)
-            } else {
+            } else if !windows.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(windows) { win in
@@ -162,8 +172,69 @@ struct ApplicationPreviewPopoverView: View {
                     }
                 }
             }
+
+            if !viewModel.contextItems.isEmpty {
+                Divider()
+                Text(contextSectionTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(viewModel.contextItems) { item in
+                            Button {
+                                AppContextPreviewService.shared.activateItem(item)
+                                onDismiss()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: iconForContextKind(item.kind))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.title).font(.caption.weight(.medium)).lineLimit(1)
+                                        if !item.subtitle.isEmpty {
+                                            Text(item.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 4)
+                                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 150)
+            }
         }
-        .frame(minWidth: 260, maxWidth: 660)
+        .frame(minWidth: 280, maxWidth: 660)
+        .task(id: bundleID ?? appTitle) {
+            if AppContextPreviewService.shared.supportsContextPreview(bundleID: bundleID) {
+                viewModel.contextItems = await AppContextPreviewService.shared.fetchContextItems(for: bundleID, appTitle: appTitle)
+            } else {
+                viewModel.contextItems = []
+            }
+        }
+    }
+
+    private var contextSectionTitle: String {
+        switch viewModel.contextItems.first?.kind {
+        case .browserTab: return "Open Browser Tabs"
+        case .terminalSession: return "Terminal Sessions"
+        case .note: return "Recent Notes"
+        case .reminder: return "Upcoming Reminders"
+        case nil: return "Details"
+        }
+    }
+
+    private func iconForContextKind(_ kind: AppContextItem.Kind) -> String {
+        switch kind {
+        case .browserTab: return "globe"
+        case .terminalSession: return "terminal"
+        case .note: return "note.text"
+        case .reminder: return "checklist"
+        }
     }
 }
 
@@ -322,9 +393,28 @@ struct StackPopoverView: View {
     var body: some View {
         let stack = store.state.activeWorkspace.elements.first(where: { $0.id == elementID })
         let stackStyle = stack?.stackOptions.stackView ?? .grid
-        let children = (stack?.stackChildIDs ?? []).compactMap { cid in
-            store.state.activeWorkspace.elements.first(where: { $0.id == cid })
-        }
+        let isSmartStack = stack?.kind == .smartStack
+        let smartApps = isSmartStack
+            ? BarItemResolver.smartStackApps(
+                for: stack?.smartStackKind ?? .recentlyUsed,
+                runningApps: appService.runningApps,
+                windows: windowService.windows,
+                recentlyUsedBundleIDs: appService.recentlyUsedBundleIDs,
+                recentlyClosedApps: appService.recentlyClosedApps
+            )
+            : []
+        let children: [SidebarElement] = isSmartStack
+            ? smartApps.map { app in
+                SidebarElement(
+                    kind: .application,
+                    title: app.localizedName,
+                    bundleIdentifier: app.bundleIdentifier,
+                    path: app.bundleURL?.path
+                )
+            }
+            : (stack?.stackChildIDs ?? []).compactMap { cid in
+                store.state.activeWorkspace.elements.first(where: { $0.id == cid })
+            }
         let runningByBundle = Dictionary(
             appService.runningApps.compactMap { app in app.bundleIdentifier.map { ($0, app) } },
             uniquingKeysWith: { first, _ in first }
@@ -333,6 +423,13 @@ struct StackPopoverView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(stack?.title ?? "Stack").font(.headline)
+                if isSmartStack, let sk = stack?.smartStackKind {
+                    Text(sk.rawValue)
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.2), in: Capsule())
+                }
                 Spacer()
                 if let stack {
                     Picker("View", selection: Binding(
@@ -660,27 +757,167 @@ struct WeatherPopoverView: View {
                     Image(systemName: w.symbolName)
                         .font(.largeTitle)
                         .symbolRenderingMode(.multicolor)
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(w.locationName).font(.headline)
                         Text(w.conditionLabel).font(.caption).foregroundStyle(.secondary)
+                        Text("Source: \(w.sourceName)")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
                     }
                     Spacer()
-                    Text(w.formattedTemp(fahrenheit: style.weatherUseFahrenheit))
-                        .font(.system(size: 28, weight: .semibold))
+                    VStack(alignment: .trailing) {
+                        Text(w.formattedTemp(fahrenheit: style.weatherUseFahrenheit))
+                            .font(.system(size: 28, weight: .semibold))
+                        if let feels = w.feelsLikeCelsius {
+                            Text("Feels \(WeatherSnapshot.formatTemperature(feels, fahrenheit: style.weatherUseFahrenheit))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
+
+                if w.activeAlertCount > 0 {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text(w.primaryAlertHeadline ?? "\(w.activeAlertCount) active weather alert(s)")
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(2)
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
+                }
+
                 Divider()
                 HStack {
                     Text("Humidity: \(w.humidityPercent)%")
+                    Spacer()
+                    Text("H: \(WeatherSnapshot.formatTemperature(w.highCelsius, fahrenheit: style.weatherUseFahrenheit))  L: \(WeatherSnapshot.formatTemperature(w.lowCelsius, fahrenheit: style.weatherUseFahrenheit))")
                     Spacer()
                     Text("Wind: \(Int(w.windKmh.rounded())) km/h")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+                if !w.hourlyForecast.isEmpty {
+                    Divider()
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(w.hourlyForecast) { pt in
+                                VStack(spacing: 3) {
+                                    Text(pt.label).font(.caption2).foregroundStyle(.secondary)
+                                    Image(systemName: pt.symbolName).font(.caption).symbolRenderingMode(.multicolor)
+                                    Text(WeatherSnapshot.formatTemperature(pt.temperatureCelsius, fahrenheit: style.weatherUseFahrenheit))
+                                        .font(.caption2.weight(.medium))
+                                }
+                                .frame(minWidth: 38)
+                            }
+                        }
+                    }
+                }
+
+                if !w.dailyForecast.isEmpty {
+                    Divider()
+                    VStack(spacing: 3) {
+                        ForEach(w.dailyForecast) { day in
+                            HStack {
+                                Text(day.label).font(.caption2).frame(width: 68, alignment: .leading)
+                                Image(systemName: day.symbolName).font(.caption2).symbolRenderingMode(.multicolor)
+                                Spacer()
+                                Text("\(WeatherSnapshot.formatTemperature(day.lowCelsius, fahrenheit: style.weatherUseFahrenheit)) / \(WeatherSnapshot.formatTemperature(day.highCelsius, fahrenheit: style.weatherUseFahrenheit))")
+                                    .font(.caption2.monospacedDigit())
+                            }
+                        }
+                    }
+                }
             } else {
                 Text("Weather unavailable").font(.caption)
             }
+
+            if let note = weatherService.dreadcastStatusNote,
+               weatherService.snapshot?.sourceName != "Dreadcast" {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            HStack {
+                if weatherService.isDreadcastInstalled {
+                    Button("Open Dreadcast") {
+                        weatherService.openDreadcastApp()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Spacer()
+                Button("Refresh") {
+                    weatherService.refresh(
+                        manualCity: style.weatherManualLocation,
+                        provider: style.weatherProvider
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
         }
-        .frame(width: 250)
+        .frame(width: 280)
+    }
+}
+
+struct WidgetStackPopoverView: View {
+    let widgets: [WidgetKind]
+    @ObservedObject var weatherService: WeatherService
+    @ObservedObject var batteryService: BatteryService
+    @ObservedObject var controlsService: SystemControlsService
+    let style: ScreenStyle
+    let onSwitchPopover: (PopoverKind) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Widget Stack").font(.headline)
+            ForEach(widgets, id: \.self) { kind in
+                Button {
+                    switch kind {
+                    case .weather: onSwitchPopover(.weather)
+                    case .battery: onSwitchPopover(.battery)
+                    case .dateAndTime, .calendarButton: onSwitchPopover(.calendar)
+                    default: onSwitchPopover(.systemControls)
+                    }
+                } label: {
+                    HStack {
+                        Text(kind.rawValue.capitalized).font(.caption.weight(.medium))
+                        Spacer()
+                        Text(summary(for: kind)).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(width: 230)
+    }
+
+    private func summary(for kind: WidgetKind) -> String {
+        switch kind {
+        case .weather:
+            return weatherService.snapshot?.formattedTemp(fahrenheit: style.weatherUseFahrenheit) ?? "--"
+        case .battery:
+            return "\(batteryService.snapshot.percentage)%"
+        case .volume:
+            return controlsService.isOutputMuted ? "Muted" : "\(Int(controlsService.outputVolume * 100))%"
+        case .wifi:
+            return controlsService.isWiFiOn ? "On" : "Off"
+        case .bluetooth:
+            return controlsService.isBluetoothOn ? "On" : "Off"
+        case .darkMode:
+            return controlsService.isDarkMode ? "Dark" : "Light"
+        default:
+            return "Open"
+        }
     }
 }
 

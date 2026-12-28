@@ -19,6 +19,35 @@ public struct ResolvedBarEntry: Identifiable, Equatable, Sendable {
     public let isRunning: Bool
     public let isFrontmost: Bool
     public let badgeText: String?
+    public let smartApps: [RunningAppInfo]
+
+    public init(
+        id: String,
+        persistedElementID: UUID?,
+        kind: Kind,
+        area: BarArea,
+        displayTitle: String,
+        customIconPath: String?,
+        path: String?,
+        pid: pid_t?,
+        isRunning: Bool,
+        isFrontmost: Bool,
+        badgeText: String?,
+        smartApps: [RunningAppInfo] = []
+    ) {
+        self.id = id
+        self.persistedElementID = persistedElementID
+        self.kind = kind
+        self.area = area
+        self.displayTitle = displayTitle
+        self.customIconPath = customIconPath
+        self.path = path
+        self.pid = pid
+        self.isRunning = isRunning
+        self.isFrontmost = isFrontmost
+        self.badgeText = badgeText
+        self.smartApps = smartApps
+    }
 }
 
 /// Resolves top-level bar items for a screen, aggregating Stack state and hiding Stack-grouped running apps from cluttering the bar.
@@ -29,7 +58,9 @@ public enum BarItemResolver {
         isMainScreen: Bool,
         runningApps: [RunningAppInfo],
         windows: [WindowInfo],
-        frontmostPID: pid_t
+        frontmostPID: pid_t,
+        recentlyUsedBundleIDs: [String] = [],
+        recentlyClosedApps: [RunningAppInfo] = []
     ) -> [ResolvedBarEntry] {
         let elements = state.activeWorkspace.elements
         let elementByID = Dictionary(elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -95,7 +126,7 @@ public enum BarItemResolver {
                     badgeText: nil
                 ))
 
-            case .stack, .smartStack:
+            case .stack:
                 let children = el.stackChildIDs.compactMap { elementByID[$0] }
                 let runningChildren = children.compactMap { child -> RunningAppInfo? in
                     guard let bid = child.bundleIdentifier else { return nil }
@@ -117,6 +148,34 @@ public enum BarItemResolver {
                     isRunning: isAnyRunning,
                     isFrontmost: isAnyFrontmost,
                     badgeText: firstBadge
+                ))
+
+            case .smartStack:
+                let smartKind = el.smartStackKind ?? .recentlyUsed
+                let dynamicApps = Self.smartStackApps(
+                    for: smartKind,
+                    runningApps: runningApps,
+                    windows: windows,
+                    recentlyUsedBundleIDs: recentlyUsedBundleIDs,
+                    recentlyClosedApps: recentlyClosedApps
+                )
+                let isAnyRunning = dynamicApps.contains { app in runningApps.contains { $0.pid == app.pid } }
+                let isAnyFrontmost = dynamicApps.contains { $0.pid == frontmostPID && frontmostPID != 0 }
+                let firstBadge = dynamicApps.compactMap(\.badgeText).first(where: { !$0.isEmpty })
+
+                result.append(ResolvedBarEntry(
+                    id: el.id.uuidString,
+                    persistedElementID: el.id,
+                    kind: .stack(childIDs: [], runningCount: dynamicApps.count),
+                    area: el.effectiveArea(for: screenID),
+                    displayTitle: el.appOptions.customName ?? el.title,
+                    customIconPath: el.appOptions.customIconPath,
+                    path: nil,
+                    pid: dynamicApps.first?.pid,
+                    isRunning: isAnyRunning,
+                    isFrontmost: isAnyFrontmost,
+                    badgeText: firstBadge,
+                    smartApps: dynamicApps
                 ))
 
             case .application:
@@ -182,5 +241,45 @@ public enum BarItemResolver {
             }
         }
         return result
+    }
+
+    /// Computes dynamic member applications for a SmartStackKind.
+    public static func smartStackApps(
+        for kind: SmartStackKind,
+        runningApps: [RunningAppInfo],
+        windows: [WindowInfo],
+        recentlyUsedBundleIDs: [String] = [],
+        recentlyClosedApps: [RunningAppInfo] = []
+    ) -> [RunningAppInfo] {
+        switch kind {
+        case .minimized:
+            let minimizedPIDs = Set(windows.filter(\.isMinimized).map(\.pid))
+            return runningApps.filter { minimizedPIDs.contains($0.pid) }
+        case .needsAttention:
+            return runningApps.filter { ($0.badgeText?.isEmpty == false) }
+        case .recentlyClosed:
+            let activeBids = Set(runningApps.compactMap(\.bundleIdentifier))
+            return recentlyClosedApps.filter { app in
+                guard let bid = app.bundleIdentifier else { return true }
+                return !activeBids.contains(bid)
+            }
+        case .recentlyUsed:
+            if recentlyUsedBundleIDs.isEmpty {
+                return Array(runningApps.prefix(8))
+            }
+            let byBid = Dictionary(
+                runningApps.compactMap { app in app.bundleIdentifier.map { ($0, app) } },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let ordered = recentlyUsedBundleIDs.compactMap { byBid[$0] }
+            let remaining = runningApps.filter { app in
+                guard let bid = app.bundleIdentifier else { return false }
+                return !recentlyUsedBundleIDs.contains(bid)
+            }
+            return Array((ordered + remaining).prefix(10))
+        case .withoutWindows:
+            let onscreenPIDs = Set(windows.filter(\.isOnScreen).map(\.pid))
+            return runningApps.filter { !onscreenPIDs.contains($0.pid) }
+        }
     }
 }

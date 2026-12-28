@@ -21,6 +21,7 @@ public final class BarCoordinator: ObservableObject {
 
     private var hiddenScreens = Set<String>()
     private var overlapTimer: Timer?
+    private var weatherTimer: Timer?
     private var screenObserver: NSObjectProtocol?
     private var cancellables = Set<AnyCancellable>()
     private var clickOutsideMonitor: Any?
@@ -31,9 +32,39 @@ public final class BarCoordinator: ObservableObject {
     }
 
     public func start() {
+        ScriptingBridgeRegistry.coordinator = self
         WindowService.shared.startMonitoring(interval: 1.0)
         MultimediaService.shared.startMonitoring()
-        WeatherService.shared.refresh(manualCity: store.state.sharedStyle.weatherManualLocation)
+        WeatherService.shared.refresh(
+            manualCity: store.state.sharedStyle.weatherManualLocation,
+            provider: store.state.sharedStyle.weatherProvider
+        )
+        weatherTimer = Timer.scheduledTimer(withTimeInterval: 900, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                WeatherService.shared.refresh(
+                    manualCity: self.store.state.sharedStyle.weatherManualLocation,
+                    provider: self.store.state.sharedStyle.weatherProvider
+                )
+            }
+        }
+
+        DockTileHostClient.shared.syncRunningApps(
+            ApplicationService.shared.runningApps,
+            enabled: store.state.settings.liveAppIconsEnabled
+        )
+        ApplicationService.shared.$runningApps
+            .receive(on: RunLoop.main)
+            .sink { [weak self] apps in
+                guard let self else { return }
+                DockTileHostClient.shared.syncRunningApps(apps, enabled: self.store.state.settings.liveAppIconsEnabled)
+            }
+            .store(in: &cancellables)
+
+        TitleBarDoubleClickService.shared.configure(enabled: store.state.settings.windowSnapTitleBarDoubleClickMaximize)
+        if store.state.settings.windowSnapShowLayoutsWhileDragging {
+            SnapOverlayController.shared.start(store: store)
+        }
 
         HotKeyService.shared.onTrigger = { [weak self] actionID in
             self?.handleHotKey(actionID)
@@ -73,8 +104,19 @@ public final class BarCoordinator: ObservableObject {
 
         store.$state
             .debounce(for: .milliseconds(120), scheduler: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.rebuildBars()
+            .sink { [weak self] newState in
+                guard let self else { return }
+                TitleBarDoubleClickService.shared.configure(enabled: newState.settings.windowSnapTitleBarDoubleClickMaximize)
+                if newState.settings.windowSnapShowLayoutsWhileDragging {
+                    SnapOverlayController.shared.start(store: self.store)
+                } else {
+                    SnapOverlayController.shared.stop()
+                }
+                DockTileHostClient.shared.syncRunningApps(
+                    ApplicationService.shared.runningApps,
+                    enabled: newState.settings.liveAppIconsEnabled
+                )
+                self.rebuildBars()
             }
             .store(in: &cancellables)
 
@@ -89,8 +131,12 @@ public final class BarCoordinator: ObservableObject {
 
     public func shutdown() {
         overlapTimer?.invalidate()
+        weatherTimer?.invalidate()
         DockFoldersImportService.shared.stopWatching()
         UpstreamUpdateService.shared.stopPeriodicSync()
+        DockTileHostClient.shared.shutdown()
+        TitleBarDoubleClickService.shared.stop()
+        SnapOverlayController.shared.stop()
         mcpServer.stopHTTP()
         HotKeyService.shared.unregisterAll()
         if store.state.settings.hideNativeDockWhenRunning, let snapshot = store.state.dockBackupSnapshot {
@@ -158,6 +204,7 @@ public final class BarCoordinator: ObservableObject {
             weatherService: WeatherService.shared,
             controlsService: SystemControlsService.shared,
             mediaService: MultimediaService.shared,
+            dockTileClient: DockTileHostClient.shared,
             onOpenPopover: { [weak self] kind, _ in
                 self?.presentPopover(kind: kind, on: screen, style: style)
             },

@@ -14,6 +14,7 @@ public enum PopoverKind: Equatable {
     case battery
     case systemControls
     case multimedia
+    case widgetStack
 }
 
 @MainActor
@@ -43,6 +44,7 @@ public struct BarView: View {
     @ObservedObject public var weatherService: WeatherService
     @ObservedObject public var controlsService: SystemControlsService
     @ObservedObject public var mediaService: MultimediaService
+    @ObservedObject public var dockTileClient: DockTileHostClient
 
     public let onOpenPopover: (PopoverKind, NSView?) -> Void
     public let onDismissPopover: () -> Void
@@ -69,6 +71,7 @@ public struct BarView: View {
         weatherService: WeatherService,
         controlsService: SystemControlsService,
         mediaService: MultimediaService,
+        dockTileClient: DockTileHostClient,
         onOpenPopover: @escaping (PopoverKind, NSView?) -> Void,
         onDismissPopover: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
@@ -85,6 +88,7 @@ public struct BarView: View {
         self.weatherService = weatherService
         self.controlsService = controlsService
         self.mediaService = mediaService
+        self.dockTileClient = dockTileClient
         self.onOpenPopover = onOpenPopover
         self.onDismissPopover = onDismissPopover
         self.onOpenSettings = onOpenSettings
@@ -152,6 +156,23 @@ public struct BarView: View {
             Button("Add Line Spacer") {
                 store.addElement(SidebarElement(kind: .spacer, title: "Line Spacer", spacerOptions: SpacerItemOptions(spacerType: .line)))
             }
+            Menu("Add Smart Stack") {
+                Button("Minimized Windows") {
+                    store.addElement(SidebarElement(kind: .smartStack, title: "Minimized", smartStackKind: .minimized))
+                }
+                Button("Needs Attention") {
+                    store.addElement(SidebarElement(kind: .smartStack, title: "Needs Attention", smartStackKind: .needsAttention))
+                }
+                Button("Recently Used") {
+                    store.addElement(SidebarElement(kind: .smartStack, title: "Recently Used", smartStackKind: .recentlyUsed))
+                }
+                Button("Recently Closed") {
+                    store.addElement(SidebarElement(kind: .smartStack, title: "Recently Closed", smartStackKind: .recentlyClosed))
+                }
+                Button("Apps Without Windows") {
+                    store.addElement(SidebarElement(kind: .smartStack, title: "Background Apps", smartStackKind: .withoutWindows))
+                }
+            }
             Button("Import macOS Dock Apps") {
                 _ = store.importDockApps()
             }
@@ -211,9 +232,14 @@ public struct BarView: View {
 
     @ViewBuilder
     private var widgetsStrip: some View {
+        let stacked = Set(style.widgetStackWidgets)
         let layout = isVertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
         layout {
-            if style.showWindowSwitcherButton {
+            if !style.widgetStackWidgets.isEmpty {
+                widgetStackControl
+            }
+
+            if style.showWindowSwitcherButton && !stacked.contains(.windowSwitcher) {
                 Button { onOpenWindowSwitcher() } label: {
                     Image(systemName: "rectangle.stack")
                         .font(.system(size: 14, weight: .medium))
@@ -247,7 +273,7 @@ public struct BarView: View {
                 .help("Now Playing")
             }
 
-            if style.showVolumeControl {
+            if style.showVolumeControl && !stacked.contains(.volume) {
                 Button { onOpenPopover(.systemControls, nil) } label: {
                     Image(systemName: controlsService.isOutputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .font(.system(size: 13))
@@ -258,7 +284,7 @@ public struct BarView: View {
                 .help("Volume & System Controls")
             }
 
-            if style.showWeather, let w = weatherService.snapshot {
+            if style.showWeather && !stacked.contains(.weather), let w = weatherService.snapshot {
                 Button { onOpenPopover(.weather, nil) } label: {
                     HStack(spacing: 3) {
                         Image(systemName: w.symbolName)
@@ -276,7 +302,7 @@ public struct BarView: View {
                 .help("Weather: \(w.locationName)")
             }
 
-            if style.showBattery && batteryService.snapshot.hasBattery {
+            if style.showBattery && !stacked.contains(.battery) && batteryService.snapshot.hasBattery {
                 Button { onOpenPopover(.battery, nil) } label: {
                     HStack(spacing: 3) {
                         Image(systemName: batteryService.snapshot.isCharging ? "battery.100.bolt" : "battery.75")
@@ -294,7 +320,7 @@ public struct BarView: View {
                 .help("Battery")
             }
 
-            if style.showTrashFolder {
+            if style.showTrashFolder && !stacked.contains(.trash) {
                 Button {
                     let trashURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
                     NSWorkspace.shared.open(trashURL)
@@ -318,7 +344,7 @@ public struct BarView: View {
                 .help("Trash")
             }
 
-            if style.showDateAndTime {
+            if style.showDateAndTime && !stacked.contains(.dateAndTime) {
                 Button { onOpenPopover(.calendar, nil) } label: {
                     ClockWidgetView(
                         now: uiState.now,
@@ -359,6 +385,92 @@ public struct BarView: View {
     }
 
     @ViewBuilder
+    private var widgetStackControl: some View {
+        if style.widgetStackIconMode {
+            Button { onOpenPopover(.widgetStack, nil) } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 12, weight: .semibold))
+                    if let w = weatherService.snapshot, style.widgetStackWidgets.contains(.weather) {
+                        Text(w.formattedTemp(fahrenheit: style.weatherUseFahrenheit))
+                            .font(.caption2.weight(.semibold))
+                    }
+                }
+                .foregroundStyle(Color(hex: style.foregroundColorHex))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.1))
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Widget Stack (\(style.widgetStackWidgets.count) widgets)")
+        } else {
+            HStack(spacing: 6) {
+                ForEach(style.widgetStackWidgets, id: \.self) { kind in
+                    Button {
+                        switch kind {
+                        case .weather: onOpenPopover(.weather, nil)
+                        case .battery: onOpenPopover(.battery, nil)
+                        case .dateAndTime, .calendarButton: onOpenPopover(.calendar, nil)
+                        case .windowSwitcher: onOpenWindowSwitcher()
+                        case .trash:
+                            let trashURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+                            NSWorkspace.shared.open(trashURL)
+                        case .volume, .microphone, .brightness, .wifi, .bluetooth, .darkMode, .keepAwake, .nightShift:
+                            onOpenPopover(.systemControls, nil)
+                        default:
+                            onOpenPopover(.widgetStack, nil)
+                        }
+                    } label: {
+                        widgetStackCompactItem(for: kind)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.08))
+            .clipShape(Capsule())
+        }
+    }
+
+    @ViewBuilder
+    private func widgetStackCompactItem(for kind: WidgetKind) -> some View {
+        switch kind {
+        case .weather:
+            HStack(spacing: 3) {
+                Image(systemName: weatherService.snapshot?.symbolName ?? "cloud.sun.fill")
+                    .symbolRenderingMode(.multicolor)
+                if let w = weatherService.snapshot {
+                    Text(w.formattedTemp(fahrenheit: style.weatherUseFahrenheit))
+                        .font(.caption2.weight(.medium))
+                }
+            }
+        case .battery:
+            Image(systemName: batteryService.snapshot.isCharging ? "battery.100.bolt" : "battery.75")
+                .foregroundStyle(batteryService.snapshot.percentage <= 20 ? .red : .green)
+        case .volume:
+            Image(systemName: controlsService.isOutputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        case .microphone:
+            Image(systemName: "mic.fill")
+        case .brightness:
+            Image(systemName: "sun.max.fill")
+        case .wifi:
+            Image(systemName: controlsService.isWiFiOn ? "wifi" : "wifi.slash")
+        case .bluetooth:
+            Image(systemName: controlsService.isBluetoothOn ? "bolt.horizontal.fill" : "bolt.horizontal")
+        case .darkMode:
+            Image(systemName: controlsService.isDarkMode ? "moon.fill" : "sun.max")
+        case .trash:
+            Image(systemName: "trash")
+        case .dateAndTime, .calendarButton:
+            Image(systemName: "calendar")
+        default:
+            Image(systemName: "switch.2")
+        }
+    }
+
+    @ViewBuilder
     private func barItemCell(_ item: ResolvedBarItem) -> some View {
         switch item.kind {
         case .spacer(let spacerType, let size):
@@ -388,6 +500,7 @@ public struct BarView: View {
                         if case .stack(let childIDs) = item.kind, item.customIconPath == nil {
                             StackCompositeIconView(
                                 childIDs: childIDs,
+                                smartApps: item.smartApps,
                                 store: store,
                                 appService: appService,
                                 size: style.iconSize
@@ -621,7 +734,9 @@ public struct BarView: View {
             isMainScreen: isMain,
             runningApps: appService.runningApps,
             windows: windowService.windows,
-            frontmostPID: appService.frontmostPID
+            frontmostPID: appService.frontmostPID,
+            recentlyUsedBundleIDs: appService.recentlyUsedBundleIDs,
+            recentlyClosedApps: appService.recentlyClosedApps
         )
         return entries.map { entry in
             switch entry.kind {
@@ -672,10 +787,13 @@ public struct BarView: View {
                     pid: entry.pid,
                     isRunning: entry.isRunning,
                     isFrontmost: entry.isFrontmost,
-                    badgeText: entry.badgeText
+                    badgeText: entry.badgeText,
+                    smartApps: entry.smartApps
                 )
             case .application(let bundleID, let path):
-                let icon = appService.icon(forBundleID: bundleID, path: path, customIconPath: entry.customIconPath)
+                let liveIcon = store.state.settings.liveAppIconsEnabled ? bundleID.flatMap { dockTileClient.liveIcons[$0] } : nil
+                let liveBadge = store.state.settings.liveAppIconsEnabled ? bundleID.flatMap { dockTileClient.liveBadges[$0] } : nil
+                let icon = liveIcon ?? appService.icon(forBundleID: bundleID, path: path, customIconPath: entry.customIconPath)
                 return ResolvedBarItem(
                     id: entry.id,
                     persistedElementID: entry.persistedElementID,
@@ -688,7 +806,8 @@ public struct BarView: View {
                     pid: entry.pid,
                     isRunning: entry.isRunning,
                     isFrontmost: entry.isFrontmost,
-                    badgeText: entry.badgeText
+                    badgeText: liveBadge ?? entry.badgeText,
+                    smartApps: []
                 )
             }
         }
@@ -697,6 +816,7 @@ public struct BarView: View {
 
 private struct StackCompositeIconView: View {
     let childIDs: [UUID]
+    let smartApps: [RunningAppInfo]
     @ObservedObject var store: SidebarStore
     @ObservedObject var appService: ApplicationService
     let size: Double
@@ -714,11 +834,7 @@ private struct StackCompositeIconView: View {
                         .stroke(Color.white.opacity(0.22), lineWidth: 1)
                 )
 
-            if children.isEmpty {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: size * 0.45))
-                    .foregroundStyle(.white.opacity(0.85))
-            } else {
+            if !children.isEmpty {
                 LazyVGrid(columns: [GridItem(.fixed(miniSize), spacing: 2), GridItem(.fixed(miniSize), spacing: 2)], spacing: 2) {
                     ForEach(children) { child in
                         Image(nsImage: appService.icon(forBundleID: child.bundleIdentifier, path: child.path, customIconPath: child.appOptions.customIconPath))
@@ -729,6 +845,21 @@ private struct StackCompositeIconView: View {
                     }
                 }
                 .padding(3)
+            } else if !smartApps.isEmpty {
+                LazyVGrid(columns: [GridItem(.fixed(miniSize), spacing: 2), GridItem(.fixed(miniSize), spacing: 2)], spacing: 2) {
+                    ForEach(smartApps.prefix(4)) { app in
+                        Image(nsImage: appService.icon(forBundleID: app.bundleIdentifier, path: app.bundleURL?.path, customIconPath: nil))
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: miniSize, height: miniSize)
+                            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    }
+                }
+                .padding(3)
+            } else {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: size * 0.45))
+                    .foregroundStyle(.white.opacity(0.85))
             }
         }
         .frame(width: size, height: size)
@@ -787,4 +918,5 @@ private struct ResolvedBarItem: Identifiable {
     let isRunning: Bool
     let isFrontmost: Bool
     let badgeText: String?
+    var smartApps: [RunningAppInfo] = []
 }

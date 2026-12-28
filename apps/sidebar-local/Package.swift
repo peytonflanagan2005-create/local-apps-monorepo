@@ -34,7 +34,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "SidebarLocal",
-            dependencies: ["SidebarCore"]
+            dependencies: ["SidebarCore"],
+            resources: [
+                .copy("Resources/SidebarLocal.sdef")
+            ]
         ),
         .executableTarget(
             name: "SidebarLocalMCP",
