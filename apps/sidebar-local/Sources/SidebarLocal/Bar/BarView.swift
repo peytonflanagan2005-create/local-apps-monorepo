@@ -23,6 +23,7 @@ public final class BarInteractionState: ObservableObject {
     @Published public var isDropTargeted = false
     @Published public var now = Date()
     private var clockTimer: Timer?
+    public var pendingHoverTask: Task<Void, Never>?
 
     public init() {
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -550,8 +551,14 @@ public struct BarView: View {
             .buttonStyle(.plain)
             .onHover { hovering in
                 uiState.hoveredItemID = hovering ? item.id : (uiState.hoveredItemID == item.id ? nil : uiState.hoveredItemID)
+                uiState.pendingHoverTask?.cancel()
                 if hovering {
-                    handleItemHover(item)
+                    let delaySeconds = max(0.12, min(1.5, store.state.settings.previewWindowDelay))
+                    uiState.pendingHoverTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                        guard !Task.isCancelled else { return }
+                        handleItemHover(item)
+                    }
                 }
             }
             .contextMenu {
