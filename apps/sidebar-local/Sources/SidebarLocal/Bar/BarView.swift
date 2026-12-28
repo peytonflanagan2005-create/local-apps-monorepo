@@ -286,6 +286,7 @@ public struct BarView: View {
                 .frame(width: style.iconSize * 0.85, height: style.iconSize * 0.85)
                 .background(Color.white.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
         .help("Start Menu")

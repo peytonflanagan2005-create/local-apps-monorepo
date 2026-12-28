@@ -267,6 +267,10 @@ public final class BarCoordinator: ObservableObject {
         panel.orderFrontRegardless()
     }
 
+    public func isAnyBarHidden() -> Bool {
+        !hiddenScreens.isEmpty || !manualHiddenScreens.isEmpty
+    }
+
     /// Toggles Dock-style Auto-Hide (`always` <-> `disabled`) on the active or all screens.
     public func toggleAutoHideMode() {
         let current = store.state.sharedStyle.autoHideMode
@@ -567,6 +571,7 @@ public final class BarCoordinator: ObservableObject {
 
     public func presentPopover(kind: PopoverKind, on screen: NSScreen, style: ScreenStyle) {
         if activePopoverKind == kind, let existing = popoverPanel, existing.isVisible {
+            dismissPopover()
             return
         }
         dismissPopover()
@@ -629,6 +634,7 @@ public final class BarCoordinator: ObservableObject {
         }
 
         reposition()
+        panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async {
             reposition()
