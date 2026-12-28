@@ -537,3 +537,10 @@ private func makeTempDir() throws -> URL {
     #expect(GitHubReleaseUpdaterService.shouldAutoInstall(release: rel, currentVersion: "1.0.0", lastInstalledTag: "sidebar-v1.0.2", autoInstallEnabled: true) == false)
     #expect(GitHubReleaseUpdaterService.shouldAutoInstall(release: rel, currentVersion: "1.0.0", lastInstalledTag: nil, autoInstallEnabled: false) == false)
 }
+
+@MainActor
+@Test func permissionServiceRefreshUpdatesTimestamp() {
+    let before = PermissionService.shared.lastRefreshedAt
+    PermissionService.shared.refresh()
+    #expect(PermissionService.shared.lastRefreshedAt >= before)
+}

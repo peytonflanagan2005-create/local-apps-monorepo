@@ -93,6 +93,14 @@ public struct SettingsWindowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 780, minHeight: 540)
+        .onAppear {
+            Task { await permissions.refreshLive() }
+        }
+        .onChange(of: viewModel.selectedTab) { tab in
+            if tab == .general {
+                Task { await permissions.refreshLive() }
+            }
+        }
         .onChange(of: store.state) { _ in
             store.persistState()
             onApplyLayouts()
@@ -139,18 +147,27 @@ public struct SettingsWindowView: View {
 
             GroupBox("Permissions") {
                 VStack(alignment: .leading, spacing: 8) {
-                    permissionRow("Accessibility (window control & badges)", granted: permissions.status.accessibility) {
+                    permissionRow("Accessibility (window control & badges)", granted: permissions.status.accessibility, pane: .accessibility) {
                         permissions.requestAccessibilityPrompt()
                     }
-                    permissionRow("Screen Recording (live window previews)", granted: permissions.status.screenRecording) {
+                    permissionRow("Screen Recording (live window previews)", granted: permissions.status.screenRecording, pane: .screenRecording) {
                         permissions.requestScreenRecordingPrompt()
                     }
-                    permissionRow("Calendars (agenda & quick-add)", granted: permissions.status.calendar) {
-                        Task { await CalendarService.shared.requestAccess(); permissions.refresh() }
+                    permissionRow("Calendars (agenda & quick-add)", granted: permissions.status.calendar, pane: .calendars) {
+                        Task { await CalendarService.shared.requestAccess(); await permissions.refreshLive() }
+                    }
+                    permissionRow("Reminders (tasks & app context)", granted: permissions.status.reminders, pane: .reminders) {
+                        Task { await CalendarService.shared.requestAccess(); await permissions.refreshLive() }
                     }
                     HStack {
+                        Text("Last checked: \(permissions.lastRefreshedAt.formatted(date: .omitted, time: .standard))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Refresh Status") { permissions.refresh() }
+                        Button(permissions.isRefreshing ? "Checking..." : "Refresh Status") {
+                            Task { await permissions.refreshLive() }
+                        }
+                        .disabled(permissions.isRefreshing)
                     }
                 }
                 .padding(8)
@@ -158,15 +175,20 @@ public struct SettingsWindowView: View {
         }
     }
 
-    private func permissionRow(_ label: String, granted: Bool, action: @escaping () -> Void) -> some View {
+    private func permissionRow(_ label: String, granted: Bool, pane: SystemSettingsPane, action: @escaping () -> Void) -> some View {
         HStack {
             Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(granted ? .green : .orange)
             Text(label)
             Spacer()
             if !granted {
+                Button("Open Settings") {
+                    permissions.openSystemSettings(pane)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 Button("Grant", action: action)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
             } else {
                 Text("Granted").font(.caption).foregroundStyle(.secondary)

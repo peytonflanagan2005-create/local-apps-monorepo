@@ -537,6 +537,7 @@ public final class BarCoordinator: ObservableObject {
     }
 
     public func openSettings() {
+        Task { await PermissionService.shared.refreshLive() }
         if let win = settingsWindow {
             win.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
