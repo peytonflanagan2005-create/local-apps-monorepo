@@ -14,6 +14,7 @@ public final class BarCoordinator: ObservableObject {
     private var collapsedPanels: [String: FloatingBarPanel] = [:]
     private var edgeCatcherPanels: [String: FloatingBarPanel] = [:]
     private var popoverPanel: FloatingBarPanel?
+    private var popoverCancellables = Set<AnyCancellable>()
     private var settingsWindow: NSWindow?
     private let settingsViewModel = SettingsWindowViewModel()
     private var switcherWindow: FloatingBarPanel?
@@ -383,10 +384,13 @@ public final class BarCoordinator: ObservableObject {
 
     public func presentPopover(kind: PopoverKind, on screen: NSScreen, style: ScreenStyle) {
         dismissPopover()
+        WindowService.shared.refreshWindows()
         let panel = FloatingBarPanel(contentRect: .zero, canBecomeKey: true)
+        let vm = PopoverViewModel()
+        let anchorMouse = NSEvent.mouseLocation
         let host = PopoverHostView(
             kind: kind,
-            viewModel: PopoverViewModel(),
+            viewModel: vm,
             store: store,
             windowService: WindowService.shared,
             appService: ApplicationService.shared,
@@ -404,31 +408,26 @@ public final class BarCoordinator: ObservableObject {
         )
         let hosting = NSHostingView(rootView: host)
         panel.contentView = hosting
-        let size = hosting.fittingSize
-        let barFrame = barPanels[screen.displayIDString]?.frame ?? screen.frame
+        popoverPanel = panel
 
-        let origin: CGPoint
-        switch style.screenPosition {
-        case .bottom:
-            origin = CGPoint(
-                x: min(screen.frame.maxX - size.width - 12, max(screen.frame.minX + 12, NSEvent.mouseLocation.x - size.width / 2)),
-                y: barFrame.maxY + 8
-            )
-        case .left:
-            origin = CGPoint(
-                x: barFrame.maxX + 8,
-                y: min(screen.frame.maxY - size.height - 12, max(screen.frame.minY + 12, NSEvent.mouseLocation.y - size.height / 2))
-            )
-        case .right:
-            origin = CGPoint(
-                x: barFrame.minX - size.width - 8,
-                y: min(screen.frame.maxY - size.height - 12, max(screen.frame.minY + 12, NSEvent.mouseLocation.y - size.height / 2))
-            )
+        let reposition: () -> Void = { [weak self, weak panel, weak hosting] in
+            guard let self, let panel, let hosting else { return }
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            let barFrame = self.barPanels[screen.displayIDString]?.frame ?? screen.frame
+            let origin = Self.popoverOrigin(screen: screen, barFrame: barFrame, style: style, size: size, anchorMouse: anchorMouse)
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
         }
 
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        reposition()
         panel.makeKeyAndOrderFront(nil)
-        popoverPanel = panel
+
+        vm.objectWillChange
+            .debounce(for: .milliseconds(35), scheduler: RunLoop.main)
+            .sink { _ in
+                reposition()
+            }
+            .store(in: &popoverCancellables)
 
         clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let pop = self.popoverPanel else { return }
@@ -438,7 +437,34 @@ public final class BarCoordinator: ObservableObject {
         }
     }
 
+    private static func popoverOrigin(
+        screen: NSScreen,
+        barFrame: NSRect,
+        style: ScreenStyle,
+        size: NSSize,
+        anchorMouse: CGPoint
+    ) -> CGPoint {
+        switch style.screenPosition {
+        case .bottom:
+            return CGPoint(
+                x: min(screen.frame.maxX - size.width - 12, max(screen.frame.minX + 12, anchorMouse.x - size.width / 2)),
+                y: min(screen.frame.maxY - size.height - 12, barFrame.maxY + 8)
+            )
+        case .left:
+            return CGPoint(
+                x: barFrame.maxX + 8,
+                y: min(screen.frame.maxY - size.height - 12, max(screen.frame.minY + 12, anchorMouse.y - size.height / 2))
+            )
+        case .right:
+            return CGPoint(
+                x: barFrame.minX - size.width - 8,
+                y: min(screen.frame.maxY - size.height - 12, max(screen.frame.minY + 12, anchorMouse.y - size.height / 2))
+            )
+        }
+    }
+
     public func dismissPopover() {
+        popoverCancellables.removeAll()
         popoverPanel?.orderOut(nil)
         popoverPanel = nil
         if let monitor = clickOutsideMonitor {

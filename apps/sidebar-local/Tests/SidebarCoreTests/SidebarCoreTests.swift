@@ -429,4 +429,13 @@ private func makeTempDir() throws -> URL {
     let stripped = try JSONSerialization.data(withJSONObject: obj)
     let decoded = try JSONDecoder().decode(ScreenStyle.self, from: stripped)
     #expect(decoded.weatherProvider == .auto)
+
+    // Preview card geometry preserves aspect ratio across landscape & portrait windows
+    let wide = WindowService.previewCardSize(for: CGRect(x: 0, y: 0, width: 1600, height: 1000), targetHeight: 140)
+    #expect(wide.height == 140)
+    #expect(abs(wide.width - 224) <= 1)
+
+    let portrait = WindowService.previewCardSize(for: CGRect(x: 0, y: 0, width: 400, height: 800), targetHeight: 140)
+    #expect(portrait.height == 140)
+    #expect(portrait.width >= 90 && portrait.width < portrait.height)
 }

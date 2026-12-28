@@ -57,6 +57,9 @@ public final class WindowService: ObservableObject {
         )
         let screens = NSScreen.screens
         let primaryHeight = screens.first?.frame.height ?? 0
+        let scTitles = ScreenCaptureService.shared.liveWindowTitles
+        let axTrusted = AXIsProcessTrusted()
+        var axCache: [pid_t: [(title: String, bounds: CGRect)]] = [:]
 
         var collected: [WindowInfo] = []
         for entry in rawList {
@@ -77,7 +80,22 @@ public final class WindowService: ObservableObject {
             }
 
             let ownerName = (entry[kCGWindowOwnerName as String] as? String) ?? "App"
-            let title = (entry[kCGWindowName as String] as? String) ?? ""
+            var resolvedTitle = ((entry[kCGWindowName as String] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if resolvedTitle.isEmpty, let scTitle = scTitles[wid], !scTitle.isEmpty {
+                resolvedTitle = scTitle
+            }
+            if resolvedTitle.isEmpty && axTrusted {
+                if axCache[pid] == nil {
+                    axCache[pid] = Self.readAXWindowTitlesAndFrames(for: pid)
+                }
+                if let match = axCache[pid]?.first(where: {
+                    abs($0.bounds.origin.x - cgRect.origin.x) < 10 && abs($0.bounds.origin.y - cgRect.origin.y) < 10 && !$0.title.isEmpty
+                }) ?? axCache[pid]?.first(where: {
+                    abs($0.bounds.width - cgRect.width) < 12 && abs($0.bounds.height - cgRect.height) < 12 && !$0.title.isEmpty
+                }) {
+                    resolvedTitle = match.title
+                }
+            }
             let isOnScreen = (entry[kCGWindowIsOnscreen as String] as? Bool) ?? false
 
             // Convert CG top-left coordinates to Cocoa bottom-left coordinates for screen matching
@@ -95,7 +113,7 @@ public final class WindowService: ObservableObject {
                 pid: pid,
                 bundleIdentifier: runningByPID[pid]?.bundleIdentifier,
                 ownerName: ownerName,
-                title: title.isEmpty ? ownerName : title,
+                title: resolvedTitle.isEmpty ? ownerName : resolvedTitle,
                 bounds: cgRect,
                 screenID: screenID,
                 isMinimized: !isOnScreen && !isFullscreen,
@@ -107,6 +125,36 @@ public final class WindowService: ObservableObject {
         }
 
         windows = collected
+    }
+
+    /// Computes proportional card dimensions preserving the window's true aspect ratio.
+    nonisolated public static func previewCardSize(for windowBounds: CGRect, targetHeight: CGFloat) -> CGSize {
+        let h = max(84, min(260, targetHeight))
+        let aspect = windowBounds.height > 1 ? (windowBounds.width / windowBounds.height) : 1.5
+        let clampedAspect = max(0.65, min(2.4, aspect))
+        return CGSize(width: (h * clampedAspect).rounded(), height: h)
+    }
+
+    private static func readAXWindowTitlesAndFrames(for pid: pid_t) -> [(title: String, bounds: CGRect)] {
+        let appEl = AXUIElementCreateApplication(pid)
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let axWindows = windowsRef as? [AXUIElement] else {
+            return []
+        }
+        return axWindows.map { axWin in
+            var titleRef: CFTypeRef?
+            var posRef: CFTypeRef?
+            var sizeRef: CFTypeRef?
+            AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &titleRef)
+            AXUIElementCopyAttributeValue(axWin, kAXPositionAttribute as CFString, &posRef)
+            AXUIElementCopyAttributeValue(axWin, kAXSizeAttribute as CFString, &sizeRef)
+            var pt = CGPoint.zero
+            var sz = CGSize.zero
+            if let posRef { AXValueGetValue(posRef as! AXValue, .cgPoint, &pt) }
+            if let sizeRef { AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz) }
+            return ((titleRef as? String) ?? "", CGRect(origin: pt, size: sz))
+        }
     }
 
     public func windows(for bundleID: String?, ownerName: String? = nil) -> [WindowInfo] {

@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 public final class PopoverViewModel: ObservableObject {
     @Published public var windowThumbnails: [CGWindowID: NSImage] = [:]
+    @Published public var bigPreviewThumbnail: NSImage?
     @Published public var hoveredWindowID: CGWindowID?
     @Published public var folderSortBy: FolderSortBy = .name
     @Published public var folderEntries: [FolderPeekEntry] = []
@@ -70,6 +71,10 @@ public struct PopoverHostView: View {
                     appTitle: title,
                     viewModel: viewModel,
                     windowService: windowService,
+                    appService: appService,
+                    captureService: ScreenCaptureService.shared,
+                    style: store.state.sharedStyle,
+                    showBigPreview: store.state.settings.showBigPreview,
                     showActions: store.state.settings.showPreviewWindowActions,
                     onDismiss: onDismiss
                 )
@@ -124,18 +129,70 @@ struct ApplicationPreviewPopoverView: View {
     let appTitle: String
     @ObservedObject var viewModel: PopoverViewModel
     @ObservedObject var windowService: WindowService
+    @ObservedObject var appService: ApplicationService
+    @ObservedObject var captureService: ScreenCaptureService
+    let style: ScreenStyle
+    let showBigPreview: Bool
     let showActions: Bool
     let onDismiss: () -> Void
 
     var body: some View {
         let windows = windowService.windows(for: bundleID, ownerName: appTitle)
+        let cardHeight = CGFloat(max(96, min(240, style.previewWindowHeight)))
+        let hoveredWindow = viewModel.hoveredWindowID.flatMap { hid in windows.first(where: { $0.windowID == hid }) }
+
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
+                Image(nsImage: appService.icon(forBundleID: bundleID, path: nil))
+                    .resizable()
+                    .frame(width: 20, height: 20)
                 Text(appTitle).font(.headline)
                 Spacer()
                 Text("\(windows.count) window\(windows.count == 1 ? "" : "s")")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            if captureService.screenCaptureAccessDenied && !windows.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "video.slash.fill")
+                        .foregroundStyle(.orange)
+                    Text("Enable Screen Recording permission for live window pixels.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Authorize") {
+                        _ = PermissionService.shared.requestScreenRecordingPrompt()
+                        PermissionService.shared.openSystemSettings(.screenRecording)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                }
+                .padding(8)
+                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            if showBigPreview, let hovered = hoveredWindow,
+               let bigImage = viewModel.bigPreviewThumbnail
+                ?? viewModel.windowThumbnails[hovered.windowID]
+                ?? captureService.cachedThumbnail(for: hovered.windowID) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Image(nsImage: bigImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 540, maxHeight: 300)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                        )
+                    Text(hovered.title)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(6)
+                .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
             }
 
             if windows.isEmpty && viewModel.contextItems.isEmpty {
@@ -144,30 +201,25 @@ struct ApplicationPreviewPopoverView: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 12)
             } else if !windows.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(windows) { win in
-                            WindowPreviewCard(
-                                window: win,
-                                thumbnail: viewModel.windowThumbnails[win.windowID],
-                                isHovered: viewModel.hoveredWindowID == win.windowID,
-                                showActions: showActions,
-                                onHoverChange: { hovering in
-                                    viewModel.hoveredWindowID = hovering ? win.windowID : nil
-                                },
-                                onSelect: {
-                                    windowService.focusWindow(win)
-                                    onDismiss()
-                                },
-                                onMinimize: { windowService.minimizeWindow(win) },
-                                onClose: { windowService.closeWindow(win) },
-                                onZoom: { windowService.toggleZoomWindow(win) }
-                            )
-                            .task(id: win.windowID) {
-                                if let img = await ScreenCaptureService.shared.captureThumbnail(for: win.windowID) {
-                                    viewModel.windowThumbnails[win.windowID] = img
-                                }
-                            }
+                switch style.previewLayout {
+                case .list:
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            windowCards(windows: windows, cardHeight: cardHeight)
+                        }
+                    }
+                    .frame(maxHeight: 420)
+                case .grid:
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], alignment: .leading, spacing: 12) {
+                            windowCards(windows: windows, cardHeight: cardHeight)
+                        }
+                    }
+                    .frame(maxHeight: 420)
+                case .horizontal:
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            windowCards(windows: windows, cardHeight: cardHeight)
                         }
                     }
                 }
@@ -208,13 +260,67 @@ struct ApplicationPreviewPopoverView: View {
                 .frame(maxHeight: 150)
             }
         }
-        .frame(minWidth: 280, maxWidth: 660)
+        .frame(minWidth: 300, maxWidth: 740)
+        .task(id: "\(bundleID ?? appTitle)-\(windows.map { String($0.windowID) }.joined(separator: ","))") {
+            let wids = windows.map(\.windowID)
+            for wid in wids {
+                if let cached = captureService.cachedThumbnail(for: wid) {
+                    viewModel.windowThumbnails[wid] = cached
+                }
+            }
+            while !Task.isCancelled && !wids.isEmpty {
+                let captured = await captureService.captureThumbnails(for: wids, maxDimension: 560, forceRefresh: true)
+                for (wid, img) in captured {
+                    viewModel.windowThumbnails[wid] = img
+                }
+                if !captureService.liveWindowTitles.isEmpty {
+                    windowService.refreshWindows()
+                }
+                if showBigPreview, let hid = viewModel.hoveredWindowID {
+                    viewModel.bigPreviewThumbnail = await captureService.captureThumbnail(for: hid, maxDimension: 960, forceRefresh: true)
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
         .task(id: bundleID ?? appTitle) {
             if AppContextPreviewService.shared.supportsContextPreview(bundleID: bundleID) {
                 viewModel.contextItems = await AppContextPreviewService.shared.fetchContextItems(for: bundleID, appTitle: appTitle)
             } else {
                 viewModel.contextItems = []
             }
+        }
+    }
+
+    @ViewBuilder
+    private func windowCards(windows: [WindowInfo], cardHeight: CGFloat) -> some View {
+        ForEach(windows) { win in
+            let thumb = viewModel.windowThumbnails[win.windowID] ?? captureService.cachedThumbnail(for: win.windowID)
+            let appIcon = appService.icon(forBundleID: win.bundleIdentifier, path: nil)
+            WindowPreviewCard(
+                window: win,
+                thumbnail: thumb,
+                appIcon: appIcon,
+                cardSize: WindowService.previewCardSize(for: win.bounds, targetHeight: cardHeight),
+                isHovered: viewModel.hoveredWindowID == win.windowID,
+                showActions: showActions,
+                onHoverChange: { hovering in
+                    viewModel.hoveredWindowID = hovering ? win.windowID : (viewModel.hoveredWindowID == win.windowID ? nil : viewModel.hoveredWindowID)
+                    if hovering && showBigPreview {
+                        Task {
+                            viewModel.bigPreviewThumbnail = await captureService.captureThumbnail(for: win.windowID, maxDimension: 960, forceRefresh: true)
+                        }
+                    } else if !hovering && viewModel.hoveredWindowID == nil {
+                        viewModel.bigPreviewThumbnail = nil
+                    }
+                },
+                onSelect: {
+                    windowService.focusWindow(win)
+                    onDismiss()
+                },
+                onMinimize: { windowService.minimizeWindow(win) },
+                onClose: { windowService.closeWindow(win) },
+                onZoom: { windowService.toggleZoomWindow(win) }
+            )
         }
     }
 
@@ -241,6 +347,8 @@ struct ApplicationPreviewPopoverView: View {
 private struct WindowPreviewCard: View {
     let window: WindowInfo
     let thumbnail: NSImage?
+    let appIcon: NSImage
+    let cardSize: CGSize
     let isHovered: Bool
     let showActions: Bool
     let onHoverChange: (Bool) -> Void
@@ -261,14 +369,35 @@ private struct WindowPreviewCard: View {
                         RoundedRectangle(cornerRadius: 8)
                             .fill(Color.white.opacity(0.08))
                             .overlay(
-                                Image(systemName: "macwindow")
-                                    .font(.largeTitle)
-                                    .foregroundStyle(.secondary)
+                                VStack(spacing: 6) {
+                                    Image(nsImage: appIcon)
+                                        .resizable()
+                                        .frame(width: 36, height: 36)
+                                    Text(window.isMinimized ? "Minimized" : "\(Int(window.bounds.width))×\(Int(window.bounds.height))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
                             )
                     }
                 }
-                .frame(width: 200, height: 126)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(width: cardSize.width, height: cardSize.height)
+                .background(Color.black.opacity(0.22))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(isHovered ? Color.accentColor : Color.white.opacity(0.16), lineWidth: isHovered ? 1.5 : 0.8)
+                )
+
+                if window.isMinimized {
+                    Text("Minimized")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.65), in: Capsule())
+                        .padding(6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                }
 
                 if showActions && isHovered {
                     HStack(spacing: 4) {
@@ -280,10 +409,20 @@ private struct WindowPreviewCard: View {
                 }
             }
 
-            Text(window.title)
-                .font(.caption)
-                .lineLimit(1)
-                .frame(width: 200, alignment: .leading)
+            HStack(spacing: 5) {
+                Text(window.title)
+                    .font(.caption.weight(isHovered ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                if let ordinal = window.spaceOrdinal {
+                    Text("S\(ordinal)")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .background(Color.white.opacity(0.1), in: Capsule())
+                }
+            }
+            .frame(width: cardSize.width, alignment: .leading)
         }
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 10).fill(isHovered ? Color.white.opacity(0.1) : Color.clear))
