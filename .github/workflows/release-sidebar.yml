@@ -1,0 +1,39 @@
+name: Release SidebarLocal
+
+on:
+  push:
+    tags:
+      - "sidebar-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. sidebar-v1.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test SidebarLocal
+        working-directory: apps/sidebar-local
+        run: swift test --disable-sandbox
+      - name: Package SidebarLocal.app
+        working-directory: apps/sidebar-local
+        run: |
+          chmod +x scripts/package_app.sh scripts/generate_app_icon.swift
+          ./scripts/package_app.sh
+          ditto -c -k --sequesterRsrc --keepParent dist/SidebarLocal.app dist/SidebarLocal.app.zip
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG_NAME" apps/sidebar-local/dist/SidebarLocal.app.zip \
+            --title "SidebarLocal ${TAG_NAME#sidebar-}" \
+            --notes "Automated monorepo build for SidebarLocal (${TAG_NAME})." \
+            --latest=false || \
+          gh release upload "$TAG_NAME" apps/sidebar-local/dist/SidebarLocal.app.zip --clobber

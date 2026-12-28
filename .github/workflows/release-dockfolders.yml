@@ -1,0 +1,39 @@
+name: Release DockFoldersLocal
+
+on:
+  push:
+    tags:
+      - "dockfolders-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. dockfolders-v1.0.12)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test DockFoldersLocal
+        working-directory: apps/dockfolders-local
+        run: swift test --disable-sandbox
+      - name: Package DockFoldersLocal.app
+        working-directory: apps/dockfolders-local
+        run: |
+          chmod +x scripts/package_app.sh scripts/generate_app_icon.swift
+          ./scripts/package_app.sh
+          ditto -c -k --sequesterRsrc --keepParent dist/DockFoldersLocal.app dist/DockFoldersLocal.app.zip
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG_NAME" apps/dockfolders-local/dist/DockFoldersLocal.app.zip \
+            --title "DockFoldersLocal ${TAG_NAME#dockfolders-}" \
+            --notes "Automated monorepo build for DockFoldersLocal (${TAG_NAME})." \
+            --latest=false || \
+          gh release upload "$TAG_NAME" apps/dockfolders-local/dist/DockFoldersLocal.app.zip --clobber

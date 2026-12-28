@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-dockfolders:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apps/dockfolders-local
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test DockFoldersLocal
+        run: swift test --disable-sandbox
+
+  test-sidebar:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apps/sidebar-local
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test SidebarLocal
+        run: swift test --disable-sandbox
+
+  validate-zotero-manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Zotero update JSON and XPI hashes
+        run: python3 scripts/update_zotero_manifests.py --check

@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+dist/
+apps/*/.build/
+apps/*/dist/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/

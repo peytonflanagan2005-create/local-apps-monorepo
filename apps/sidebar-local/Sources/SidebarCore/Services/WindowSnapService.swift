@@ -1,0 +1,132 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+/// Computes window snap target frames (halves, quarters, thirds, maximize) and applies them via WindowService.
+@MainActor
+public final class WindowSnapService: ObservableObject {
+    public static let shared = WindowSnapService()
+
+    private var savedFrames: [CGWindowID: CGRect] = [:]
+
+    public init() {}
+
+    /// Pure geometry helper converting a Cocoa visible frame into a CG top-left snap frame.
+    nonisolated public static func snapFrame(
+        for zone: SnapZone,
+        visibleCocoaFrame: CGRect,
+        primaryScreenHeight: CGFloat,
+        gap: CGFloat = 0
+    ) -> CGRect {
+        let vf = visibleCocoaFrame.insetBy(dx: gap, dy: gap)
+        let cocoaTarget: CGRect
+        switch zone {
+        case .leftHalf:
+            cocoaTarget = CGRect(x: vf.minX, y: vf.minY, width: vf.width / 2, height: vf.height)
+        case .rightHalf:
+            cocoaTarget = CGRect(x: vf.midX, y: vf.minY, width: vf.width / 2, height: vf.height)
+        case .topHalf:
+            cocoaTarget = CGRect(x: vf.minX, y: vf.midY, width: vf.width, height: vf.height / 2)
+        case .bottomHalf:
+            cocoaTarget = CGRect(x: vf.minX, y: vf.minY, width: vf.width, height: vf.height / 2)
+        case .topLeftQuarter:
+            cocoaTarget = CGRect(x: vf.minX, y: vf.midY, width: vf.width / 2, height: vf.height / 2)
+        case .topRightQuarter:
+            cocoaTarget = CGRect(x: vf.midX, y: vf.midY, width: vf.width / 2, height: vf.height / 2)
+        case .bottomLeftQuarter:
+            cocoaTarget = CGRect(x: vf.minX, y: vf.minY, width: vf.width / 2, height: vf.height / 2)
+        case .bottomRightQuarter:
+            cocoaTarget = CGRect(x: vf.midX, y: vf.minY, width: vf.width / 2, height: vf.height / 2)
+        case .leftThird:
+            cocoaTarget = CGRect(x: vf.minX, y: vf.minY, width: vf.width / 3, height: vf.height)
+        case .centerThird:
+            cocoaTarget = CGRect(x: vf.minX + vf.width / 3, y: vf.minY, width: vf.width / 3, height: vf.height)
+        case .rightThird:
+            cocoaTarget = CGRect(x: vf.minX + (vf.width * 2 / 3), y: vf.minY, width: vf.width / 3, height: vf.height)
+        case .leftTwoThirds:
+            cocoaTarget = CGRect(x: vf.minX, y: vf.minY, width: vf.width * 2 / 3, height: vf.height)
+        case .rightTwoThirds:
+            cocoaTarget = CGRect(x: vf.minX + vf.width / 3, y: vf.minY, width: vf.width * 2 / 3, height: vf.height)
+        case .maximize:
+            cocoaTarget = vf
+        }
+
+        return CGRect(
+            x: cocoaTarget.minX,
+            y: primaryScreenHeight - cocoaTarget.maxY,
+            width: cocoaTarget.width,
+            height: cocoaTarget.height
+        )
+    }
+
+    public func snapZone(
+        atScreenPoint point: CGPoint,
+        screenFrame: CGRect,
+        quadrantEnabled: Bool
+    ) -> SnapZone? {
+        let edgeThreshold: CGFloat = 18
+        let cornerThreshold: CGFloat = 80
+        let nearLeft = point.x <= screenFrame.minX + edgeThreshold
+        let nearRight = point.x >= screenFrame.maxX - edgeThreshold
+        let nearTop = point.y >= screenFrame.maxY - edgeThreshold
+        let nearBottom = point.y <= screenFrame.minY + edgeThreshold
+
+        if quadrantEnabled {
+            if (nearLeft && point.y >= screenFrame.maxY - cornerThreshold) || (nearTop && point.x <= screenFrame.minX + cornerThreshold) {
+                return .topLeftQuarter
+            }
+            if (nearRight && point.y >= screenFrame.maxY - cornerThreshold) || (nearTop && point.x >= screenFrame.maxX - cornerThreshold) {
+                return .topRightQuarter
+            }
+            if (nearLeft && point.y <= screenFrame.minY + cornerThreshold) || (nearBottom && point.x <= screenFrame.minX + cornerThreshold) {
+                return .bottomLeftQuarter
+            }
+            if (nearRight && point.y <= screenFrame.minY + cornerThreshold) || (nearBottom && point.x >= screenFrame.maxX - cornerThreshold) {
+                return .bottomRightQuarter
+            }
+        }
+
+        if nearLeft { return .leftHalf }
+        if nearRight { return .rightHalf }
+        if nearTop { return .maximize }
+        if nearBottom { return .bottomHalf }
+        return nil
+    }
+
+    public func snapFrontmostWindow(to zone: SnapZone, barReservedInsets: NSEdgeInsets = NSEdgeInsets()) {
+        WindowService.shared.refreshWindows()
+        guard let win = WindowService.shared.frontmostWindow() else { return }
+        snapWindow(win, to: zone, barReservedInsets: barReservedInsets)
+    }
+
+    public func snapWindow(_ window: WindowInfo, to zone: SnapZone, barReservedInsets: NSEdgeInsets = NSEdgeInsets()) {
+        let screens = NSScreen.screens
+        let primaryHeight = screens.first?.frame.height ?? 0
+        let screen = screens.first(where: { $0.displayIDString == window.screenID }) ?? NSScreen.main ?? screens.first
+        guard let screen else { return }
+
+        if savedFrames[window.windowID] == nil {
+            savedFrames[window.windowID] = window.bounds
+        }
+
+        var visible = screen.visibleFrame
+        visible.origin.x += barReservedInsets.left
+        visible.origin.y += barReservedInsets.bottom
+        visible.size.width -= (barReservedInsets.left + barReservedInsets.right)
+        visible.size.height -= (barReservedInsets.top + barReservedInsets.bottom)
+
+        let targetCG = Self.snapFrame(for: zone, visibleCocoaFrame: visible, primaryScreenHeight: primaryHeight)
+        WindowService.shared.setWindowFrame(window, cgFrame: targetCG)
+        WindowService.shared.refreshWindows()
+    }
+
+    public func restoreFrontmostWindow() {
+        WindowService.shared.refreshWindows()
+        guard let win = WindowService.shared.frontmostWindow(),
+              let saved = savedFrames.removeValue(forKey: win.windowID) else {
+            return
+        }
+        WindowService.shared.setWindowFrame(win, cgFrame: saved)
+        WindowService.shared.refreshWindows()
+    }
+}
