@@ -490,3 +490,35 @@ private func makeTempDir() throws -> URL {
     )
     #expect(snap.statusText(alDente: al) == "Sailing (75–80%)")
 }
+
+@Test func popoverClampingStaysInsideVisibleFrame() {
+    let visible = CGRect(x: 0, y: 0, width: 1440, height: 875)
+    let bottomBar = CGRect(x: 100, y: 6, width: 1240, height: 54)
+    let rightEdgeClick = CGPoint(x: 1420, y: 24)
+    let rectBottomRight = WindowSnapService.clampedPopoverRect(
+        position: .bottom,
+        barFrame: bottomBar,
+        visibleFrame: visible,
+        preferredSize: CGSize(width: 420, height: 340),
+        anchorPoint: rightEdgeClick,
+        margin: 10
+    )
+    #expect(rectBottomRight.maxX <= visible.maxX - 10)
+    #expect(rectBottomRight.minX >= visible.minX + 10)
+    #expect(rectBottomRight.maxY <= visible.maxY - 10)
+    #expect(rectBottomRight.minY >= visible.minY + 10)
+
+    // Oversized popover shrinks cleanly to stay within visibleFrame
+    let huge = WindowSnapService.clampedPopoverRect(
+        position: .right,
+        barFrame: CGRect(x: 1380, y: 0, width: 54, height: 875),
+        visibleFrame: visible,
+        preferredSize: CGSize(width: 2000, height: 1500),
+        anchorPoint: CGPoint(x: 1400, y: 10),
+        margin: 10
+    )
+    #expect(huge.width <= visible.width - 20)
+    #expect(huge.height <= visible.height - 20)
+    #expect(huge.minX >= visible.minX + 10)
+    #expect(huge.minY >= visible.minY + 10)
+}

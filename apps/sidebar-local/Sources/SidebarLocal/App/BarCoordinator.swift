@@ -387,7 +387,18 @@ public final class BarCoordinator: ObservableObject {
         WindowService.shared.refreshWindows()
         let panel = FloatingBarPanel(contentRect: .zero, canBecomeKey: true)
         let vm = PopoverViewModel()
+        if case .folderPeek(_, let url) = kind {
+            do {
+                vm.folderEntries = try FolderPeekService.shared.listContents(of: url, sortBy: vm.folderSortBy)
+                vm.folderErrorMessage = nil
+            } catch {
+                vm.folderErrorMessage = error.localizedDescription
+            }
+        }
         let anchorMouse = NSEvent.mouseLocation
+        let visible = screen.visibleFrame
+        let maxW = max(280, min(780, visible.width - 24))
+        let maxH = max(240, min(680, visible.height - 64))
         let host = PopoverHostView(
             kind: kind,
             viewModel: vm,
@@ -399,6 +410,8 @@ public final class BarCoordinator: ObservableObject {
             batteryService: BatteryService.shared,
             controlsService: SystemControlsService.shared,
             mediaService: MultimediaService.shared,
+            maxWidth: maxW,
+            maxHeight: maxH,
             onSwitchPopover: { [weak self] nextKind in
                 self?.presentPopover(kind: nextKind, on: screen, style: style)
             },
@@ -407,20 +420,32 @@ public final class BarCoordinator: ObservableObject {
             }
         )
         let hosting = NSHostingView(rootView: host)
+        hosting.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
         panel.contentView = hosting
         popoverPanel = panel
 
         let reposition: () -> Void = { [weak self, weak panel, weak hosting] in
             guard let self, let panel, let hosting else { return }
+            hosting.invalidateIntrinsicContentSize()
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize
             let barFrame = self.barPanels[screen.displayIDString]?.frame ?? screen.frame
-            let origin = Self.popoverOrigin(screen: screen, barFrame: barFrame, style: style, size: size, anchorMouse: anchorMouse)
-            panel.setFrame(NSRect(origin: origin, size: size), display: true)
+            let target = WindowSnapService.clampedPopoverRect(
+                position: style.screenPosition,
+                barFrame: barFrame,
+                visibleFrame: screen.visibleFrame,
+                preferredSize: size,
+                anchorPoint: anchorMouse,
+                margin: 10
+            )
+            panel.setFrame(target, display: true)
         }
 
         reposition()
         panel.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async {
+            reposition()
+        }
 
         vm.objectWillChange
             .debounce(for: .milliseconds(35), scheduler: RunLoop.main)
@@ -434,32 +459,6 @@ public final class BarCoordinator: ObservableObject {
             if !pop.frame.contains(NSEvent.mouseLocation) {
                 self.dismissPopover()
             }
-        }
-    }
-
-    private static func popoverOrigin(
-        screen: NSScreen,
-        barFrame: NSRect,
-        style: ScreenStyle,
-        size: NSSize,
-        anchorMouse: CGPoint
-    ) -> CGPoint {
-        switch style.screenPosition {
-        case .bottom:
-            return CGPoint(
-                x: min(screen.frame.maxX - size.width - 12, max(screen.frame.minX + 12, anchorMouse.x - size.width / 2)),
-                y: min(screen.frame.maxY - size.height - 12, barFrame.maxY + 8)
-            )
-        case .left:
-            return CGPoint(
-                x: barFrame.maxX + 8,
-                y: min(screen.frame.maxY - size.height - 12, max(screen.frame.minY + 12, anchorMouse.y - size.height / 2))
-            )
-        case .right:
-            return CGPoint(
-                x: barFrame.minX - size.width - 8,
-                y: min(screen.frame.maxY - size.height - 12, max(screen.frame.minY + 12, anchorMouse.y - size.height / 2))
-            )
         }
     }
 

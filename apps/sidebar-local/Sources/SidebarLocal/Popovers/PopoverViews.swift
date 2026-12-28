@@ -31,6 +31,8 @@ public struct PopoverHostView: View {
     @ObservedObject public var batteryService: BatteryService
     @ObservedObject public var controlsService: SystemControlsService
     @ObservedObject public var mediaService: MultimediaService
+    public let maxWidth: CGFloat
+    public let maxHeight: CGFloat
     public let onDismiss: () -> Void
     public let onSwitchPopover: (PopoverKind) -> Void
 
@@ -45,6 +47,8 @@ public struct PopoverHostView: View {
         batteryService: BatteryService,
         controlsService: SystemControlsService,
         mediaService: MultimediaService,
+        maxWidth: CGFloat = 780,
+        maxHeight: CGFloat = 620,
         onSwitchPopover: @escaping (PopoverKind) -> Void = { _ in },
         onDismiss: @escaping () -> Void
     ) {
@@ -58,6 +62,8 @@ public struct PopoverHostView: View {
         self.batteryService = batteryService
         self.controlsService = controlsService
         self.mediaService = mediaService
+        self.maxWidth = maxWidth
+        self.maxHeight = maxHeight
         self.onSwitchPopover = onSwitchPopover
         self.onDismiss = onDismiss
     }
@@ -79,7 +85,13 @@ public struct PopoverHostView: View {
                     onDismiss: onDismiss
                 )
             case .folderPeek(_, let url):
-                FolderPeekPopoverView(url: url, viewModel: viewModel, onDismiss: onDismiss)
+                FolderPeekPopoverView(
+                    url: url,
+                    viewModel: viewModel,
+                    maxWidth: max(260, maxWidth - 28),
+                    maxHeight: max(220, maxHeight - 28),
+                    onDismiss: onDismiss
+                )
             case .stack(let elementID):
                 StackPopoverView(
                     elementID: elementID,
@@ -115,6 +127,7 @@ public struct PopoverHostView: View {
             }
         }
         .padding(14)
+        .frame(maxWidth: maxWidth, maxHeight: maxHeight)
         .background(VisualEffectBlurView(material: .popover))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
@@ -445,13 +458,21 @@ private struct WindowPreviewCard: View {
 struct FolderPeekPopoverView: View {
     let url: URL
     @ObservedObject var viewModel: PopoverViewModel
+    let maxWidth: CGFloat
+    let maxHeight: CGFloat
     let onDismiss: () -> Void
 
     var body: some View {
+        let contentWidth = min(380, maxWidth)
+        let scrollHeight = min(280, max(120, maxHeight - 64))
+
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(url.lastPathComponent).font(.headline)
-                Spacer()
+            HStack(spacing: 8) {
+                Text(url.lastPathComponent)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
                 Picker("Sort", selection: $viewModel.folderSortBy) {
                     Text("Name").tag(FolderSortBy.name)
                     Text("Modified").tag(FolderSortBy.dateModified)
@@ -459,7 +480,7 @@ struct FolderPeekPopoverView: View {
                     Text("Kind").tag(FolderSortBy.kind)
                 }
                 .labelsHidden()
-                .frame(width: 110)
+                .frame(width: 96)
 
                 Button("Open in Finder") {
                     NSWorkspace.shared.open(url)
@@ -477,20 +498,24 @@ struct FolderPeekPopoverView: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 12)
             } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 78, maximum: 88), spacing: 8)],
+                        spacing: 8
+                    ) {
                         ForEach(viewModel.folderEntries.prefix(60)) { entry in
                             VStack(spacing: 4) {
                                 Image(nsImage: viewModel.folderThumbnails[entry.id] ?? NSWorkspace.shared.icon(forFile: entry.url.path))
                                     .resizable()
                                     .aspectRatio(contentMode: .fit)
-                                    .frame(width: 44, height: 44)
+                                    .frame(width: 40, height: 40)
                                 Text(entry.name)
                                     .font(.caption2)
                                     .lineLimit(2)
+                                    .truncationMode(.middle)
                                     .multilineTextAlignment(.center)
                             }
-                            .frame(width: 82, height: 78)
+                            .frame(width: 78, height: 74)
                             .padding(4)
                             .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
                             .onTapGesture {
@@ -502,12 +527,17 @@ struct FolderPeekPopoverView: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(height: 260)
+                .frame(height: scrollHeight)
             }
         }
-        .frame(width: 390)
-        .onAppear { reload() }
+        .frame(width: contentWidth)
+        .onAppear {
+            if viewModel.folderEntries.isEmpty && viewModel.folderErrorMessage == nil {
+                reload()
+            }
+        }
         .onChange(of: viewModel.folderSortBy) { _ in reload() }
     }
 

@@ -129,4 +129,43 @@ public final class WindowSnapService: ObservableObject {
         WindowService.shared.setWindowFrame(win, cgFrame: saved)
         WindowService.shared.refreshWindows()
     }
+
+    /// Computes a popover panel frame clamped strictly inside `visibleFrame` with `margin` clearance on every edge.
+    nonisolated public static func clampedPopoverRect(
+        position: ScreenPosition,
+        barFrame: CGRect,
+        visibleFrame: CGRect,
+        preferredSize: CGSize,
+        anchorPoint: CGPoint,
+        margin: CGFloat = 10
+    ) -> CGRect {
+        let maxW = max(120, visibleFrame.width - margin * 2)
+        let maxH = max(120, visibleFrame.height - margin * 2)
+        let width = min(preferredSize.width, maxW)
+        let height = min(preferredSize.height, maxH)
+
+        var rawX: CGFloat
+        var rawY: CGFloat
+        switch position {
+        case .bottom:
+            rawX = anchorPoint.x - width / 2
+            let aboveY = barFrame.maxY + 8
+            if aboveY + height <= visibleFrame.maxY - margin {
+                rawY = aboveY
+            } else {
+                let belowY = barFrame.minY - height - 8
+                rawY = belowY >= visibleFrame.minY + margin ? belowY : visibleFrame.maxY - height - margin
+            }
+        case .left:
+            rawX = barFrame.maxX + 8
+            rawY = anchorPoint.y - height / 2
+        case .right:
+            rawX = barFrame.minX - width - 8
+            rawY = anchorPoint.y - height / 2
+        }
+
+        let clampedX = max(visibleFrame.minX + margin, min(visibleFrame.maxX - width - margin, rawX))
+        let clampedY = max(visibleFrame.minY + margin, min(visibleFrame.maxY - height - margin, rawY))
+        return CGRect(x: clampedX.rounded(), y: clampedY.rounded(), width: width.rounded(), height: height.rounded())
+    }
 }
