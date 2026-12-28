@@ -603,4 +603,20 @@ private func makeTempDir() throws -> URL {
         targetArea: .default
     )
     #expect(store.state.activeWorkspace.elements.contains { $0.id == notesID && $0.title == "Notes" })
+
+    // Reorder across unpinned + pinned items & test same-area moveElement(id:by:)
+    let previewID = store.reorderForDrag(
+        draggedElementID: nil,
+        draggedApp: ("Preview", "com.apple.Preview", "/System/Applications/Preview.app"),
+        targetElementID: nil,
+        targetApp: ("Calendar", "com.apple.iCal", "/System/Applications/Calendar.app"),
+        targetArea: .default
+    )
+    #expect(previewID != nil)
+    let defaultTitlesBefore = store.state.activeWorkspace.elements.filter { $0.area == .default }.map(\.title)
+    #expect(defaultTitlesBefore.contains("Preview"))
+    #expect(defaultTitlesBefore.contains("Calendar"))
+    store.moveElement(id: mailID, by: 1)
+    let defaultTitlesAfter = store.state.activeWorkspace.elements.filter { $0.area == .default }.map(\.title)
+    #expect(defaultTitlesAfter.firstIndex(of: "Mail")! > 0)
 }

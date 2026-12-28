@@ -27,7 +27,10 @@ public final class BarInteractionState: ObservableObject {
     @Published public var now = Date()
     private var clockTimer: Timer?
     public var pendingHoverTask: Task<Void, Never>?
-    fileprivate var draggedItem: ResolvedBarItem?
+    public var itemFrames: [String: CGRect] = [:]
+    public var areaFrames: [BarArea: CGRect] = [:]
+    public var lastSwapTime: Date = .distantPast
+    public var activeDraggedPersistedID: UUID?
 
     public init() {
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -139,6 +142,13 @@ public struct BarView: View {
                 .padding(.vertical, 6)
             }
         }
+        .coordinateSpace(name: "sidebar-bar")
+        .onPreferenceChange(BarItemFramePreferenceKey.self) { frames in
+            uiState.itemFrames = frames
+        }
+        .onPreferenceChange(BarAreaFramePreferenceKey.self) { frames in
+            uiState.areaFrames = frames
+        }
         .background(barBackground)
         .clipShape(RoundedRectangle(cornerRadius: style.cornerRadiusTop, style: .continuous))
         .overlay(
@@ -228,25 +238,25 @@ public struct BarView: View {
         .animation(.spring(response: 0.22, dampingFraction: 0.85), value: entries.map(\.id))
 
         content
-            .frame(minWidth: (!isVertical && entries.isEmpty && uiState.draggingItemID != nil) ? 26 : nil,
-                   minHeight: (isVertical && entries.isEmpty && uiState.draggingItemID != nil) ? 26 : nil)
+            .frame(minWidth: (!isVertical && entries.isEmpty && uiState.draggingItemID != nil) ? 32 : nil,
+                   minHeight: (isVertical && entries.isEmpty && uiState.draggingItemID != nil) ? 32 : nil)
             .padding(entries.isEmpty && uiState.dropTargetArea == area ? 4 : 0)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .preference(key: BarAreaFramePreferenceKey.self, value: [area: proxy.frame(in: .named("sidebar-bar"))])
+                }
+            )
             .background(
                 RoundedRectangle(cornerRadius: 8)
                     .fill(uiState.dropTargetArea == area ? Color.accentColor.opacity(0.22) : Color.clear)
             )
-            .onDrop(
-                of: [UTType.text, UTType.fileURL],
-                delegate: BarAreaDropDelegate(
-                    area: area,
-                    screenID: store.state.settings.individualStylingPerScreen ? screenID : nil,
-                    store: store,
-                    uiState: uiState,
-                    onDropExternalURLs: { providers in
-                        handleDrop(providers: providers, targetArea: area)
-                    }
-                )
-            )
+            .onDrop(of: [UTType.fileURL], isTargeted: Binding(
+                get: { uiState.dropTargetArea == area },
+                set: { active in uiState.dropTargetArea = active ? area : (uiState.dropTargetArea == area ? nil : uiState.dropTargetArea) }
+            )) { providers in
+                handleDrop(providers: providers, targetArea: area)
+            }
     }
 
     private var startMenuButton: some View {
@@ -522,73 +532,98 @@ public struct BarView: View {
 
         case .application, .link, .stack:
             let isHovered = uiState.hoveredItemID == item.id
-            let scale: CGFloat = (isHovered && style.animationIconHoverStyle != .none)
-                ? CGFloat(style.animationIconHoverSizeScale)
-                : 1.0
+            let isDragged = uiState.draggingItemID == item.id
+            let scale: CGFloat = isDragged
+                ? 1.12
+                : ((isHovered && style.animationIconHoverStyle != .none) ? CGFloat(style.animationIconHoverSizeScale) : 1.0)
             let showTitleLabel = style.applicationDisplayStyle == .ungroupedLabeled
                 || (style.applicationDisplayStyle == .hybrid && item.isRunning)
 
-            Button {
-                handleItemClick(item)
-            } label: {
-                HStack(spacing: 6) {
-                    ZStack(alignment: .topTrailing) {
-                        if case .stack(let childIDs) = item.kind, item.customIconPath == nil {
-                            StackCompositeIconView(
-                                childIDs: childIDs,
-                                smartApps: item.smartApps,
-                                store: store,
-                                appService: appService,
-                                size: style.iconSize
-                            )
-                        } else {
-                            Image(nsImage: item.icon)
-                                .resizable()
-                                .interpolation(.high)
-                                .frame(width: style.iconSize, height: style.iconSize)
-                        }
-
-                        if let badge = item.badgeText, !badge.isEmpty {
-                            Text(badge)
-                                .font(.system(size: max(8, style.notificationTextSize), weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
-                                .frame(minWidth: style.notificationBadgeSize, minHeight: style.notificationBadgeSize)
-                                .background(Color.red, in: Capsule())
-                                .offset(x: 3, y: -3)
-                        }
+            HStack(spacing: 6) {
+                ZStack(alignment: .topTrailing) {
+                    if case .stack(let childIDs) = item.kind, item.customIconPath == nil {
+                        StackCompositeIconView(
+                            childIDs: childIDs,
+                            smartApps: item.smartApps,
+                            store: store,
+                            appService: appService,
+                            size: style.iconSize
+                        )
+                    } else {
+                        Image(nsImage: item.icon)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: style.iconSize, height: style.iconSize)
                     }
 
-                    if showTitleLabel && !isVertical {
-                        Text(item.displayTitle)
-                            .font(.system(size: 12, weight: item.isFrontmost ? .semibold : .regular))
-                            .foregroundStyle(Color(hex: style.textForegroundColorHex))
-                            .lineLimit(1)
-                            .frame(maxWidth: 130, alignment: .leading)
+                    if let badge = item.badgeText, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: max(8, style.notificationTextSize), weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: style.notificationBadgeSize, minHeight: style.notificationBadgeSize)
+                            .background(Color.red, in: Capsule())
+                            .offset(x: 3, y: -3)
                     }
                 }
-                .padding(.horizontal, showTitleLabel ? 8 : 3)
-                .padding(.vertical, 3)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(item.isFrontmost ? Color.white.opacity(0.14) : (isHovered ? Color.white.opacity(0.08) : Color.clear))
-                )
-                .overlay(alignment: isVertical ? .leading : .bottom) {
-                    if item.isRunning {
-                        runningIndicatorView
-                    }
+
+                if showTitleLabel && !isVertical {
+                    Text(item.displayTitle)
+                        .font(.system(size: 12, weight: item.isFrontmost ? .semibold : .regular))
+                        .foregroundStyle(Color(hex: style.textForegroundColorHex))
+                        .lineLimit(1)
+                        .frame(maxWidth: 130, alignment: .leading)
                 }
-                .scaleEffect(scale)
-                .animation(.easeOut(duration: style.animationIconHoverDuration), value: isHovered)
             }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                if hovering && uiState.draggingItemID != nil {
-                    uiState.draggingItemID = nil
-                    uiState.draggedItem = nil
-                    uiState.dropTargetItemID = nil
-                    uiState.dropTargetArea = nil
+            .padding(.horizontal, showTitleLabel ? 8 : 3)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(item.isFrontmost ? Color.white.opacity(0.14) : (isHovered ? Color.white.opacity(0.08) : Color.clear))
+            )
+            .overlay(alignment: isVertical ? .leading : .bottom) {
+                if item.isRunning {
+                    runningIndicatorView
                 }
+            }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .preference(key: BarItemFramePreferenceKey.self, value: [item.id: proxy.frame(in: .named("sidebar-bar"))])
+                }
+            )
+            .scaleEffect(scale)
+            .opacity(isDragged ? 0.85 : 1.0)
+            .zIndex(isDragged ? 50 : 0)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(isDragged ? Color.accentColor.opacity(0.9) : Color.clear, lineWidth: 2)
+            )
+            .animation(.easeOut(duration: style.animationIconHoverDuration), value: isHovered)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                handleItemClick(item)
+            }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 5, coordinateSpace: .named("sidebar-bar"))
+                    .onChanged { value in
+                        uiState.pendingHoverTask?.cancel()
+                        onDismissPopover()
+                        if uiState.draggingItemID == nil {
+                            uiState.draggingItemID = item.id
+                            uiState.activeDraggedPersistedID = item.persistedElementID
+                        }
+                        handleActiveDrag(draggedItem: item, location: value.location)
+                    }
+                    .onEnded { _ in
+                        uiState.draggingItemID = nil
+                        uiState.dropTargetArea = nil
+                        uiState.dropTargetItemID = nil
+                        uiState.activeDraggedPersistedID = nil
+                    }
+            )
+            .onHover { hovering in
+                guard uiState.draggingItemID == nil else { return }
                 uiState.hoveredItemID = hovering ? item.id : (uiState.hoveredItemID == item.id ? nil : uiState.hoveredItemID)
                 uiState.pendingHoverTask?.cancel()
                 if hovering {
@@ -600,30 +635,6 @@ public struct BarView: View {
                     }
                 }
             }
-            .opacity(uiState.draggingItemID == item.id ? 0.45 : 1.0)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(uiState.dropTargetItemID == item.id ? Color.accentColor : Color.clear, lineWidth: 2)
-            )
-            .onDrag {
-                uiState.pendingHoverTask?.cancel()
-                onDismissPopover()
-                uiState.draggingItemID = item.id
-                uiState.draggedItem = item
-                return NSItemProvider(object: "sidebar-drag:\(item.id)" as NSString)
-            }
-            .onDrop(
-                of: [UTType.text, UTType.fileURL],
-                delegate: BarItemDropDelegate(
-                    targetItem: item,
-                    screenID: store.state.settings.individualStylingPerScreen ? screenID : nil,
-                    store: store,
-                    uiState: uiState,
-                    onDropExternalURLs: { providers in
-                        handleDrop(providers: providers, targetArea: item.area, targetElementID: item.persistedElementID)
-                    }
-                )
-            )
             .contextMenu {
                 itemContextMenu(item)
             }
@@ -1008,168 +1019,89 @@ private struct ResolvedBarItem: Identifiable {
     var smartApps: [RunningAppInfo] = []
 }
 
-private struct BarItemDropDelegate: DropDelegate {
-    let targetItem: ResolvedBarItem
-    let screenID: String?
-    let store: SidebarStore
-    let uiState: BarInteractionState
-    let onDropExternalURLs: ([NSItemProvider]) -> Bool
-
-    func dropEntered(info: DropInfo) {
-        MainActor.assumeIsolated {
-            guard let dragged = uiState.draggedItem else {
-                uiState.dropTargetItemID = targetItem.id
-                return
-            }
-            guard dragged.id != targetItem.id else { return }
-            reorder(dragged: dragged)
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        MainActor.assumeIsolated {
-            DropProposal(operation: uiState.draggedItem != nil ? .move : .copy)
-        }
-    }
-
-    func dropExited(info: DropInfo) {
-        MainActor.assumeIsolated {
-            if uiState.dropTargetItemID == targetItem.id {
-                uiState.dropTargetItemID = nil
-            }
-        }
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        MainActor.assumeIsolated {
-            defer {
-                uiState.draggingItemID = nil
-                uiState.draggedItem = nil
-                uiState.dropTargetItemID = nil
-                uiState.dropTargetArea = nil
-            }
-            if let dragged = uiState.draggedItem {
-                if dragged.id != targetItem.id {
-                    reorder(dragged: dragged)
-                }
-                return true
-            }
-            let fileProviders = info.itemProviders(for: [UTType.fileURL])
-            if !fileProviders.isEmpty {
-                return onDropExternalURLs(fileProviders)
-            }
-            return false
-        }
-    }
-
-    @MainActor
-    private func reorder(dragged: ResolvedBarItem) {
-        if let sourceID = dragged.persistedElementID {
-            store.moveElement(
-                id: sourceID,
-                relativeTo: targetItem.persistedElementID,
-                targetArea: targetItem.area,
-                screenID: screenID
-            )
-            uiState.draggedItem = ResolvedBarItem(
-                id: sourceID.uuidString,
-                persistedElementID: sourceID,
-                kind: dragged.kind,
-                area: targetItem.area,
-                displayTitle: dragged.displayTitle,
-                customIconPath: dragged.customIconPath,
-                icon: dragged.icon,
-                path: dragged.path,
-                pid: dragged.pid,
-                isRunning: dragged.isRunning,
-                isFrontmost: dragged.isFrontmost,
-                badgeText: dragged.badgeText,
-                smartApps: dragged.smartApps
-            )
-        } else if case .application(let bid, let path) = dragged.kind {
-            let newID = store.pinOrMoveRunningApp(
-                title: dragged.displayTitle,
-                bundleID: bid,
-                path: path,
-                relativeTo: targetItem.persistedElementID,
-                targetArea: targetItem.area,
-                screenID: screenID
-            )
-            uiState.draggingItemID = newID.uuidString
-            uiState.draggedItem = ResolvedBarItem(
-                id: newID.uuidString,
-                persistedElementID: newID,
-                kind: dragged.kind,
-                area: targetItem.area,
-                displayTitle: dragged.displayTitle,
-                customIconPath: dragged.customIconPath,
-                icon: dragged.icon,
-                path: dragged.path,
-                pid: dragged.pid,
-                isRunning: dragged.isRunning,
-                isFrontmost: dragged.isFrontmost,
-                badgeText: dragged.badgeText,
-                smartApps: dragged.smartApps
-            )
-        }
+private struct BarItemFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
-private struct BarAreaDropDelegate: DropDelegate {
-    let area: BarArea
-    let screenID: String?
-    let store: SidebarStore
-    let uiState: BarInteractionState
-    let onDropExternalURLs: ([NSItemProvider]) -> Bool
-
-    func dropEntered(info: DropInfo) {
-        MainActor.assumeIsolated {
-            uiState.dropTargetArea = area
-        }
+private struct BarAreaFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [BarArea: CGRect] = [:]
+    static func reduce(value: inout [BarArea: CGRect], nextValue: () -> [BarArea: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
+}
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        MainActor.assumeIsolated {
-            DropProposal(operation: uiState.draggedItem != nil ? .move : .copy)
+private extension BarView {
+    func handleActiveDrag(draggedItem: ResolvedBarItem, location: CGPoint) {
+        guard Date().timeIntervalSince(uiState.lastSwapTime) >= 0.08 else { return }
+
+        let allItems = resolvedBarItems()
+        let activeID = uiState.activeDraggedPersistedID?.uuidString ?? draggedItem.id
+        let effectiveScreenID = store.state.settings.individualStylingPerScreen ? screenID : nil
+
+        let draggedAppInfo: (title: String, bundleID: String?, path: String?)?
+        if case .application(let bid, let path) = draggedItem.kind {
+            draggedAppInfo = (draggedItem.displayTitle, bid, path)
+        } else {
+            draggedAppInfo = nil
         }
-    }
 
-    func dropExited(info: DropInfo) {
-        MainActor.assumeIsolated {
-            if uiState.dropTargetArea == area {
-                uiState.dropTargetArea = nil
+        // Check sibling frames along primary bar axis
+        for candidate in allItems where candidate.id != activeID && candidate.id != draggedItem.id {
+            guard let frame = uiState.itemFrames[candidate.id] else { continue }
+            let hit: Bool
+            if isVertical {
+                hit = location.y >= frame.minY + 4 && location.y <= frame.maxY - 4
+            } else {
+                hit = location.x >= frame.minX + 4 && location.x <= frame.maxX - 4
             }
-        }
-    }
+            guard hit else { continue }
 
-    func performDrop(info: DropInfo) -> Bool {
-        MainActor.assumeIsolated {
-            defer {
-                uiState.draggingItemID = nil
-                uiState.draggedItem = nil
-                uiState.dropTargetItemID = nil
-                uiState.dropTargetArea = nil
+            let targetAppInfo: (title: String, bundleID: String?, path: String?)?
+            if case .application(let tBid, let tPath) = candidate.kind {
+                targetAppInfo = (candidate.displayTitle, tBid, tPath)
+            } else {
+                targetAppInfo = nil
             }
-            if let dragged = uiState.draggedItem {
-                if let sourceID = dragged.persistedElementID {
-                    store.moveElement(id: sourceID, relativeTo: nil, targetArea: area, screenID: screenID)
-                } else if case .application(let bid, let path) = dragged.kind {
-                    _ = store.pinOrMoveRunningApp(
-                        title: dragged.displayTitle,
-                        bundleID: bid,
-                        path: path,
-                        relativeTo: nil,
+
+            if let newID = store.reorderForDrag(
+                draggedElementID: uiState.activeDraggedPersistedID ?? draggedItem.persistedElementID,
+                draggedApp: draggedAppInfo,
+                targetElementID: candidate.persistedElementID,
+                targetApp: targetAppInfo,
+                targetArea: candidate.area,
+                screenID: effectiveScreenID
+            ) {
+                uiState.activeDraggedPersistedID = newID
+                uiState.draggingItemID = newID.uuidString
+                uiState.lastSwapTime = Date()
+            }
+            return
+        }
+
+        // Check if cursor moved into a different empty area band
+        for (area, rect) in uiState.areaFrames {
+            let contains = isVertical ? (location.y >= rect.minY && location.y <= rect.maxY) : (location.x >= rect.minX && location.x <= rect.maxX)
+            if contains {
+                uiState.dropTargetArea = area
+                if area != draggedItem.area {
+                    if let newID = store.reorderForDrag(
+                        draggedElementID: uiState.activeDraggedPersistedID ?? draggedItem.persistedElementID,
+                        draggedApp: draggedAppInfo,
+                        targetElementID: nil,
+                        targetApp: nil,
                         targetArea: area,
-                        screenID: screenID
-                    )
+                        screenID: effectiveScreenID
+                    ) {
+                        uiState.activeDraggedPersistedID = newID
+                        uiState.draggingItemID = newID.uuidString
+                        uiState.lastSwapTime = Date()
+                    }
                 }
-                return true
+                return
             }
-            let fileProviders = info.itemProviders(for: [UTType.fileURL])
-            if !fileProviders.isEmpty {
-                return onDropExternalURLs(fileProviders)
-            }
-            return false
         }
     }
 }

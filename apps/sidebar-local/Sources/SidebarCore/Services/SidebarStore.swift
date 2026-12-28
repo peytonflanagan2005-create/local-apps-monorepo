@@ -106,12 +106,75 @@ public final class SidebarStore: ObservableObject {
     public func moveElement(id: UUID, by offset: Int) {
         var ws = state.activeWorkspace
         guard let idx = ws.elements.firstIndex(where: { $0.id == id }) else { return }
-        let target = max(0, min(ws.elements.count - 1, idx + offset))
-        guard target != idx else { return }
+        let area = ws.elements[idx].area
+        let sameAreaIndices = ws.elements.indices.filter { ws.elements[$0].area == area }
+        guard let pos = sameAreaIndices.firstIndex(of: idx) else { return }
+        let targetPos = max(0, min(sameAreaIndices.count - 1, pos + offset))
+        guard targetPos != pos else { return }
+        let targetIndex = sameAreaIndices[targetPos]
         let el = ws.elements.remove(at: idx)
-        ws.elements.insert(el, at: target)
+        let insertIndex = idx < targetIndex ? targetIndex : targetIndex
+        ws.elements.insert(el, at: insertIndex)
+        if state.settings.sortingMode == .alphabetical {
+            state.settings.sortingMode = .default
+        }
         state.activeWorkspace = ws
         persistState()
+    }
+
+    /// Reorders any bar item (pinned element OR unpinned running app) relative to any target item or area.
+    @discardableResult
+    public func reorderForDrag(
+        draggedElementID: UUID?,
+        draggedApp: (title: String, bundleID: String?, path: String?)?,
+        targetElementID: UUID?,
+        targetApp: (title: String, bundleID: String?, path: String?)?,
+        targetArea: BarArea,
+        screenID: String? = nil
+    ) -> UUID? {
+        let sourceID: UUID
+        if let draggedElementID {
+            sourceID = draggedElementID
+        } else if let app = draggedApp {
+            sourceID = pinOrEnsureElement(title: app.title, bundleID: app.bundleID, path: app.path, area: targetArea)
+        } else {
+            return nil
+        }
+
+        let resolvedTargetID: UUID?
+        if let targetElementID {
+            resolvedTargetID = targetElementID
+        } else if let app = targetApp {
+            resolvedTargetID = pinOrEnsureElement(title: app.title, bundleID: app.bundleID, path: app.path, area: targetArea)
+        } else {
+            resolvedTargetID = nil
+        }
+
+        moveElement(id: sourceID, relativeTo: resolvedTargetID, targetArea: targetArea, screenID: screenID)
+        return sourceID
+    }
+
+    private func pinOrEnsureElement(title: String, bundleID: String?, path: String?, area: BarArea) -> UUID {
+        var ws = state.activeWorkspace
+        if let existing = ws.elements.first(where: {
+            $0.kind == .application && (
+                (bundleID != nil && $0.bundleIdentifier == bundleID)
+                || (path != nil && $0.path == path)
+            )
+        }) {
+            return existing.id
+        }
+        let created = SidebarElement(
+            kind: .application,
+            title: title,
+            bundleIdentifier: bundleID,
+            path: path,
+            area: area,
+            pinnedScreens: ["all"]
+        )
+        ws.elements.append(created)
+        state.activeWorkspace = ws
+        return created.id
     }
 
     /// Moves a persisted element before/after `targetID` inside `targetArea`, disabling alphabetical auto-sort so manual order sticks.
