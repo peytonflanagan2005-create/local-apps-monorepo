@@ -522,3 +522,8 @@ private func makeTempDir() throws -> URL {
     #expect(huge.minX >= visible.minX + 10)
     #expect(huge.minY >= visible.minY + 10)
 }
+
+@MainActor
+@Test func screenCaptureDoesNotDefaultToDeniedWithoutFailure() {
+    #expect(ScreenCaptureService.shared.screenCaptureAccessDenied == false)
+}

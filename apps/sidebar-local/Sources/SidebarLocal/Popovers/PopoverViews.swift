@@ -169,7 +169,7 @@ struct ApplicationPreviewPopoverView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if captureService.screenCaptureAccessDenied && !windows.isEmpty {
+            if captureService.screenCaptureAccessDenied && !windows.isEmpty && !UserDefaults.standard.bool(forKey: "SidebarLocalHideScreenRecordingBanner") {
                 HStack(spacing: 8) {
                     Image(systemName: "video.slash.fill")
                         .foregroundStyle(.orange)
@@ -183,6 +183,12 @@ struct ApplicationPreviewPopoverView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.mini)
+                    Button("Dismiss") {
+                        UserDefaults.standard.set(true, forKey: "SidebarLocalHideScreenRecordingBanner")
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 }
                 .padding(8)
                 .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))

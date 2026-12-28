@@ -35,8 +35,19 @@ public final class PermissionService: ObservableObject {
         location: false
     )
 
+    private var activeObserver: NSObjectProtocol?
+
     private init() {
         refresh()
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refresh()
+            }
+        }
     }
 
     public func refresh() {
@@ -67,6 +78,10 @@ public final class PermissionService: ObservableObject {
 
     @discardableResult
     public func requestAccessibilityPrompt() -> Bool {
+        if AXIsProcessTrusted() {
+            refresh()
+            return true
+        }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         let trusted = AXIsProcessTrustedWithOptions(options)
         refresh()
@@ -75,6 +90,10 @@ public final class PermissionService: ObservableObject {
 
     @discardableResult
     public func requestScreenRecordingPrompt() -> Bool {
+        if CGPreflightScreenCaptureAccess() {
+            refresh()
+            return true
+        }
         let granted = CGRequestScreenCaptureAccess()
         refresh()
         return granted

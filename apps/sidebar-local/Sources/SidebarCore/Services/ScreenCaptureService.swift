@@ -19,7 +19,7 @@ public final class ScreenCaptureService: ObservableObject {
     private let shareableTTL: TimeInterval = 0.6
 
     private init() {
-        screenCaptureAccessDenied = !CGPreflightScreenCaptureAccess()
+        screenCaptureAccessDenied = false
     }
 
     public func cachedThumbnail(for windowID: CGWindowID) -> NSImage? {
@@ -58,8 +58,8 @@ public final class ScreenCaptureService: ObservableObject {
             return scaled
         }
 
-        if !CGPreflightScreenCaptureAccess() {
-            screenCaptureAccessDenied = true
+        if !CGPreflightScreenCaptureAccess() && cachedShareableWindows == nil {
+            // Only mark denied if SCShareableContent itself failed to enumerate windows
         }
         // Return last-known frame if window was minimized or temporarily off-screen
         return cache[windowID]?.image

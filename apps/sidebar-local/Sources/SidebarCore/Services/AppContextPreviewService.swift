@@ -104,6 +104,8 @@ public final class AppContextPreviewService {
         "org.chromium.Chromium"
     ]
 
+    private var deniedAutomationBundles: Set<String> = []
+
     private init() {}
 
     public func supportsContextPreview(bundleID: String?) -> Bool {
@@ -117,19 +119,25 @@ public final class AppContextPreviewService {
     }
 
     public func fetchContextItems(for bundleID: String?, appTitle: String) async -> [AppContextItem] {
-        guard let bid = bundleID else { return [] }
+        guard let bid = bundleID, !deniedAutomationBundles.contains(bid) else { return [] }
 
         if bid == "com.apple.reminders" {
-            return await fetchIncompleteReminders()
+            return fetchIncompleteReminders()
         }
 
         guard let script = scriptForQuery(bundleID: bid, appName: appTitle) else {
             return []
         }
 
-        let output = await Task.detached {
+        let (output, errorNum) = await Task.detached {
             Self.runAppleScript(script)
         }.value
+
+        if let errorNum, errorNum == -1743 {
+            // -1743 = errAEEventNotPermitted (Automation denied); stop nagging on subsequent hovers
+            deniedAutomationBundles.insert(bid)
+            return []
+        }
 
         guard let output else { return [] }
 
@@ -206,13 +214,11 @@ public final class AppContextPreviewService {
         }
     }
 
-    private func fetchIncompleteReminders() async -> [AppContextItem] {
+    private func fetchIncompleteReminders() -> [AppContextItem] {
         let calService = CalendarService.shared
-        if !calService.hasRemindersAccess {
-            await calService.requestAccess()
-        } else {
-            calService.refreshReminders()
-        }
+        // Never fire OS permission dialog passively on hover; only read when already authorized.
+        guard calService.hasRemindersAccess else { return [] }
+        calService.refreshReminders()
         return calService.reminders
             .filter { !$0.isCompleted }
             .prefix(10)
@@ -315,11 +321,14 @@ public final class AppContextPreviewService {
         }
     }
 
-    nonisolated private static func runAppleScript(_ source: String) -> String? {
+    nonisolated private static func runAppleScript(_ source: String) -> (String?, Int?) {
         var error: NSDictionary?
-        guard let script = NSAppleScript(source: source) else { return nil }
+        guard let script = NSAppleScript(source: source) else { return (nil, nil) }
         let descriptor = script.executeAndReturnError(&error)
-        guard error == nil else { return nil }
-        return descriptor.stringValue
+        if let error {
+            let code = error[NSAppleScript.errorNumber] as? Int
+            return (nil, code)
+        }
+        return (descriptor.stringValue, nil)
     }
 }
