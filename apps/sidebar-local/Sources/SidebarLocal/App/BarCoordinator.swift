@@ -14,7 +14,6 @@ public final class BarCoordinator: ObservableObject {
     private var collapsedPanels: [String: FloatingBarPanel] = [:]
     private var edgeCatcherPanels: [String: FloatingBarPanel] = [:]
     private var popoverPanel: FloatingBarPanel?
-    private var bigPreviewPanel: FloatingBarPanel?
     private var activePopoverKind: PopoverKind?
     private var popoverCancellables = Set<AnyCancellable>()
     private var settingsWindow: NSWindow?
@@ -465,11 +464,8 @@ public final class BarCoordinator: ObservableObject {
 
         vm.objectWillChange
             .debounce(for: .milliseconds(45), scheduler: RunLoop.main)
-            .sink { [weak self, weak vm] _ in
+            .sink { _ in
                 reposition()
-                if let self, let vm {
-                    self.updateBigPreviewPanel(viewModel: vm, on: screen)
-                }
             }
             .store(in: &popoverCancellables)
 
@@ -481,53 +477,9 @@ public final class BarCoordinator: ObservableObject {
         }
     }
 
-    private func updateBigPreviewPanel(viewModel: PopoverViewModel, on screen: NSScreen) {
-        guard store.state.settings.showBigPreview,
-              let pop = popoverPanel,
-              pop.isVisible,
-              let wid = viewModel.hoveredWindowID,
-              let image = viewModel.bigPreviewThumbnail
-                ?? viewModel.windowThumbnails[wid]
-                ?? ScreenCaptureService.shared.cachedThumbnail(for: wid) else {
-            bigPreviewPanel?.orderOut(nil)
-            return
-        }
-
-        let title = ScreenCaptureService.shared.liveWindowTitles[wid]
-            ?? WindowService.shared.windows.first(where: { $0.windowID == wid })?.title
-            ?? ""
-
-        let previewPanel = bigPreviewPanel ?? {
-            let p = FloatingBarPanel(contentRect: .zero, canBecomeKey: false)
-            p.ignoresMouseEvents = true
-            bigPreviewPanel = p
-            return p
-        }()
-
-        let view = BigWindowPreviewOverlayView(image: image, title: title)
-        let hosting = NSHostingView(rootView: view)
-        hosting.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
-        previewPanel.contentView = hosting
-        hosting.layoutSubtreeIfNeeded()
-        let size = hosting.fittingSize
-
-        let vis = screen.visibleFrame
-        let margin: CGFloat = 10
-        let x = max(vis.minX + margin, min(vis.maxX - size.width - margin, pop.frame.midX - size.width / 2))
-        let aboveY = pop.frame.maxY + 8
-        let y = (aboveY + size.height <= vis.maxY - margin)
-            ? aboveY
-            : max(vis.minY + margin, pop.frame.minY - size.height - 8)
-
-        previewPanel.setFrame(NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height), display: true)
-        previewPanel.orderFrontRegardless()
-    }
-
     public func dismissPopover() {
         popoverCancellables.removeAll()
         activePopoverKind = nil
-        bigPreviewPanel?.orderOut(nil)
-        bigPreviewPanel = nil
         popoverPanel?.orderOut(nil)
         popoverPanel = nil
         if let monitor = clickOutsideMonitor {

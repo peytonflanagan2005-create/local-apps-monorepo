@@ -59,7 +59,7 @@ public final class WindowService: ObservableObject {
         let primaryHeight = screens.first?.frame.height ?? 0
         let scTitles = ScreenCaptureService.shared.liveWindowTitles
         let axTrusted = AXIsProcessTrusted()
-        var axCache: [pid_t: [(title: String, bounds: CGRect)]] = [:]
+        var axCache: [pid_t: [AXWindowSnapshot]] = [:]
 
         var collected: [WindowInfo] = []
         for entry in rawList {
@@ -79,24 +79,43 @@ public final class WindowService: ObservableObject {
                 continue
             }
 
+            let alpha = (entry[kCGWindowAlpha as String] as? Double) ?? 1.0
+            let isOnScreen = (entry[kCGWindowIsOnscreen as String] as? Bool) ?? false
             let ownerName = (entry[kCGWindowOwnerName as String] as? String) ?? "App"
-            var resolvedTitle = ((entry[kCGWindowName as String] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cgTitle = ((entry[kCGWindowName as String] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var resolvedTitle = cgTitle
             if resolvedTitle.isEmpty, let scTitle = scTitles[wid], !scTitle.isEmpty {
                 resolvedTitle = scTitle
             }
-            if resolvedTitle.isEmpty && axTrusted {
+
+            var matchedAX: AXWindowSnapshot?
+            var axListForPID: [AXWindowSnapshot] = []
+            if axTrusted {
                 if axCache[pid] == nil {
-                    axCache[pid] = Self.readAXWindowTitlesAndFrames(for: pid)
+                    axCache[pid] = Self.readAXWindowSnapshots(for: pid)
                 }
-                if let match = axCache[pid]?.first(where: {
-                    abs($0.bounds.origin.x - cgRect.origin.x) < 10 && abs($0.bounds.origin.y - cgRect.origin.y) < 10 && !$0.title.isEmpty
-                }) ?? axCache[pid]?.first(where: {
-                    abs($0.bounds.width - cgRect.width) < 12 && abs($0.bounds.height - cgRect.height) < 12 && !$0.title.isEmpty
-                }) {
-                    resolvedTitle = match.title
+                axListForPID = axCache[pid] ?? []
+                matchedAX = axListForPID.first(where: {
+                    abs($0.bounds.origin.x - cgRect.origin.x) < 10 && abs($0.bounds.origin.y - cgRect.origin.y) < 10
+                }) ?? axListForPID.first(where: {
+                    abs($0.bounds.width - cgRect.width) < 12 && abs($0.bounds.height - cgRect.height) < 12 && (!$0.title.isEmpty || !$0.isMinimized)
+                })
+                if resolvedTitle.isEmpty, let axTitle = matchedAX?.title, !axTitle.isEmpty {
+                    resolvedTitle = axTitle
                 }
             }
-            let isOnScreen = (entry[kCGWindowIsOnscreen as String] as? Bool) ?? false
+
+            if !Self.shouldIncludeRawWindow(
+                isOnScreen: isOnScreen,
+                alpha: alpha,
+                bounds: cgRect,
+                resolvedTitle: resolvedTitle,
+                hasAXMatch: matchedAX != nil,
+                axListWasAvailable: !axListForPID.isEmpty,
+                matchedAXSubrole: matchedAX?.subrole
+            ) {
+                continue
+            }
 
             // Convert CG top-left coordinates to Cocoa bottom-left coordinates for screen matching
             let cocoaY = primaryHeight - cgRect.origin.y - cgRect.height
@@ -107,6 +126,12 @@ public final class WindowService: ObservableObject {
             let screenID = screen?.displayIDString
             let isFullscreen = screen.map { abs(cocoaRect.width - $0.frame.width) < 2 && abs(cocoaRect.height - $0.frame.height) < 2 } ?? false
             let space = SpaceOrderService.shared.spaceInfo(for: wid)
+            let resolvedMinimized: Bool
+            if let matchedAX {
+                resolvedMinimized = matchedAX.isMinimized
+            } else {
+                resolvedMinimized = !isOnScreen && !isFullscreen && !resolvedTitle.isEmpty && space == nil
+            }
 
             collected.append(WindowInfo(
                 windowID: wid,
@@ -116,7 +141,7 @@ public final class WindowService: ObservableObject {
                 title: resolvedTitle.isEmpty ? ownerName : resolvedTitle,
                 bounds: cgRect,
                 screenID: screenID,
-                isMinimized: !isOnScreen && !isFullscreen,
+                isMinimized: resolvedMinimized,
                 isFullscreen: isFullscreen,
                 isOnScreen: isOnScreen,
                 spaceID: space?.spaceID,
@@ -127,6 +152,39 @@ public final class WindowService: ObservableObject {
         windows = collected
     }
 
+    private struct AXWindowSnapshot {
+        let title: String
+        let bounds: CGRect
+        let isMinimized: Bool
+        let subrole: String?
+    }
+
+    /// Filters out invisible/phantom off-screen backing windows so apps do not show duplicate "Minimized" ghosts.
+    nonisolated public static func shouldIncludeRawWindow(
+        isOnScreen: Bool,
+        alpha: Double,
+        bounds: CGRect,
+        resolvedTitle: String,
+        hasAXMatch: Bool,
+        axListWasAvailable: Bool,
+        matchedAXSubrole: String? = nil
+    ) -> Bool {
+        guard alpha > 0.01 else { return false }
+        if !isOnScreen {
+            if bounds.width < 120 || bounds.height < 120 { return false }
+            if axListWasAvailable && !hasAXMatch { return false }
+            if !axListWasAvailable && resolvedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return false
+            }
+            if let subrole = matchedAXSubrole,
+               subrole != (kAXStandardWindowSubrole as String),
+               subrole != (kAXDialogSubrole as String) {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Computes proportional card dimensions preserving the window's true aspect ratio.
     nonisolated public static func previewCardSize(for windowBounds: CGRect, targetHeight: CGFloat) -> CGSize {
         let h = max(84, min(260, targetHeight))
@@ -135,7 +193,7 @@ public final class WindowService: ObservableObject {
         return CGSize(width: (h * clampedAspect).rounded(), height: h)
     }
 
-    private static func readAXWindowTitlesAndFrames(for pid: pid_t) -> [(title: String, bounds: CGRect)] {
+    private static func readAXWindowSnapshots(for pid: pid_t) -> [AXWindowSnapshot] {
         let appEl = AXUIElementCreateApplication(pid)
         var windowsRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &windowsRef) == .success,
@@ -146,14 +204,24 @@ public final class WindowService: ObservableObject {
             var titleRef: CFTypeRef?
             var posRef: CFTypeRef?
             var sizeRef: CFTypeRef?
+            var minRef: CFTypeRef?
+            var subroleRef: CFTypeRef?
             AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &titleRef)
             AXUIElementCopyAttributeValue(axWin, kAXPositionAttribute as CFString, &posRef)
             AXUIElementCopyAttributeValue(axWin, kAXSizeAttribute as CFString, &sizeRef)
+            AXUIElementCopyAttributeValue(axWin, kAXMinimizedAttribute as CFString, &minRef)
+            AXUIElementCopyAttributeValue(axWin, kAXSubroleAttribute as CFString, &subroleRef)
             var pt = CGPoint.zero
             var sz = CGSize.zero
             if let posRef { AXValueGetValue(posRef as! AXValue, .cgPoint, &pt) }
             if let sizeRef { AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz) }
-            return ((titleRef as? String) ?? "", CGRect(origin: pt, size: sz))
+            let minimized = (minRef as? Bool) ?? false
+            return AXWindowSnapshot(
+                title: (titleRef as? String) ?? "",
+                bounds: CGRect(origin: pt, size: sz),
+                isMinimized: minimized,
+                subrole: subroleRef as? String
+            )
         }
     }
 

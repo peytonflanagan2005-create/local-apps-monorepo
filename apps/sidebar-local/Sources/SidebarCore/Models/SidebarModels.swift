@@ -829,7 +829,7 @@ public struct GlobalSettings: Codable, Equatable, Sendable {
         syncDockFoldersLocal: Bool = true,
         showFullscreenApps: Bool = true,
         showPreviews: Bool = true,
-        showBigPreview: Bool = true,
+        showBigPreview: Bool = false,
         showPreviewWindowActions: Bool = true,
         showApplicationTitleOnHover: Bool = true,
         sortingMode: SortMode = .default,

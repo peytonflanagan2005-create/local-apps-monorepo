@@ -544,3 +544,21 @@ private func makeTempDir() throws -> URL {
     PermissionService.shared.refresh()
     #expect(PermissionService.shared.lastRefreshedAt >= before)
 }
+
+@Test func rawWindowFilteringRejectsPhantomOffscreenWindows() {
+    let large = CGRect(x: 0, y: 0, width: 900, height: 600)
+    let small = CGRect(x: 0, y: 0, width: 80, height: 80)
+
+    // Invisible alpha == 0 backing windows are always excluded
+    #expect(WindowService.shouldIncludeRawWindow(isOnScreen: true, alpha: 0, bounds: large, resolvedTitle: "Helper", hasAXMatch: true, axListWasAvailable: true) == false)
+    // Off-screen phantom with no AX match when app has AX windows is excluded
+    #expect(WindowService.shouldIncludeRawWindow(isOnScreen: false, alpha: 1, bounds: large, resolvedTitle: "Backing", hasAXMatch: false, axListWasAvailable: true) == false)
+    // Untitled off-screen window when AX unavailable is excluded
+    #expect(WindowService.shouldIncludeRawWindow(isOnScreen: false, alpha: 1, bounds: large, resolvedTitle: "", hasAXMatch: false, axListWasAvailable: false) == false)
+    // Small off-screen panel is excluded
+    #expect(WindowService.shouldIncludeRawWindow(isOnScreen: false, alpha: 1, bounds: small, resolvedTitle: "Status", hasAXMatch: true, axListWasAvailable: true) == false)
+    // Genuine minimized/other-Space standard AX window IS included
+    #expect(WindowService.shouldIncludeRawWindow(isOnScreen: false, alpha: 1, bounds: large, resolvedTitle: "Inbox", hasAXMatch: true, axListWasAvailable: true, matchedAXSubrole: "AXStandardWindow") == true)
+    // Onscreen real window is included
+    #expect(WindowService.shouldIncludeRawWindow(isOnScreen: true, alpha: 1, bounds: large, resolvedTitle: "Document", hasAXMatch: true, axListWasAvailable: true) == true)
+}

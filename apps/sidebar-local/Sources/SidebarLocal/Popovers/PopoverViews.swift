@@ -273,9 +273,6 @@ struct ApplicationPreviewPopoverView: View {
                 for (wid, img) in captured {
                     viewModel.windowThumbnails[wid] = img
                 }
-                if showBigPreview, let hid = viewModel.hoveredWindowID {
-                    viewModel.bigPreviewThumbnail = await captureService.captureThumbnail(for: hid, maxDimension: 960, forceRefresh: true)
-                }
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
             }
         }
@@ -303,21 +300,7 @@ struct ApplicationPreviewPopoverView: View {
                 isHovered: viewModel.hoveredWindowID == win.windowID,
                 showActions: showActions,
                 onHoverChange: { hovering in
-                    if hovering {
-                        viewModel.hoveredWindowID = win.windowID
-                        if showBigPreview {
-                            viewModel.bigPreviewThumbnail = thumb
-                            Task {
-                                if let hiRes = await captureService.captureThumbnail(for: win.windowID, maxDimension: 960, forceRefresh: true),
-                                   viewModel.hoveredWindowID == win.windowID {
-                                    viewModel.bigPreviewThumbnail = hiRes
-                                }
-                            }
-                        }
-                    } else if viewModel.hoveredWindowID == win.windowID {
-                        viewModel.hoveredWindowID = nil
-                        viewModel.bigPreviewThumbnail = nil
-                    }
+                    viewModel.hoveredWindowID = hovering ? win.windowID : (viewModel.hoveredWindowID == win.windowID ? nil : viewModel.hoveredWindowID)
                 },
                 onSelect: {
                     windowService.focusWindow(win)
